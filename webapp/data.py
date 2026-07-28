@@ -53,6 +53,20 @@ _GRAD = ["linear-gradient(135deg,#2b5bd7,#7aa2f7)", "linear-gradient(135deg,#0e7
          "linear-gradient(135deg,#2f7d4f,#8fd694)", "linear-gradient(135deg,#c2410c,#fb923c)"]
 
 # ---- photos ----
+# NEGATIVE RESULT, recorded so nobody re-derives the false version. Photo count looks like a
+# strong listing-quality signal here and is not one:
+#
+#   0 photos     54 listings, 264 days median on market
+#   3 photos  7,895 listings,  82 days
+#
+# That is OUR crawl, not the market. agents/run.py is invoked with --max-images 3 and
+# agents/images.py caps image_urls at 6, so 3 is the capture ceiling and 6 is the URL
+# ceiling; capture rates also differ by portal (fotocasa 99%, pisos 86%, habitaclia 28%).
+# Listings with few photos are mostly ones we failed to capture, skewed to one portal and to
+# older, cheaper stock. Both the download count and the URL count measure the crawler.
+#
+# To make this usable the contract must extract the portal's OWN gallery length as a field,
+# which is a barcelona-re change, not an app one. Until then photo count is not a signal.
 # The crawler stores 256px JPEG thumbnails inline (agents/images.py), so photos come
 # out of the lakehouse, not off a portal CDN: no hotlinking, and the page still works
 # when the source listing is pulled. listings_fact.images is a build-time snapshot, so
@@ -576,8 +590,17 @@ def _intent_line():
                  + ".\n")
     except Exception:
         leads = ""
+    try:
+        t = tourist_pressure()[:5]
+        hut = ("TOURIST PRESSURE (HUT licences per 100 listings on the market): "
+               + ", ".join(f"{r['barri']} {r['per_100']} ({r['licences']} licences)" for r in t)
+               + ". A tourist let earns more per night but Barcelona froze new licences and has "
+                 "moved to end them, so treat the premium as contingent on a policy being "
+                 "withdrawn, never as durable yield.\n")
+    except Exception:
+        hut = ""
     return (
-        absorb + leads +
+        absorb + leads + hut +
         "FORWARD SIGNALS. Two DIFFERENT legal instruments — do not conflate them:\n"
         f"(a) ENERGY CERTIFICATE, required to ADVERTISE a dwelling and states whether it is for "
         f"sale or rent, so it leads LISTINGS. Data to {p['latest']}: last 90 days {p['sale90']:,} "
@@ -756,6 +779,35 @@ def acm_charts(postcode="08002", min_n=3, top_streets=8):
                 cut_share=round((cut > 0).mean() * 100) if len(cut) else 0,
                 city_cut_share=round((sale.price_cut_count.fillna(0) > 0).mean() * 100),
                 n_here=len(here), n_types=len(by_type), n_streets=len(by_street))
+
+
+def tourist_pressure(min_listings=10):
+    """Tourist-use dwelling licences per barri, normalised against the stock on the market.
+
+    This matters to the client's stated scope rather than being trivia. He buys tenanted
+    residential, and an HUT licence is both a yield driver (a tourist let earns more per
+    night) and a regulatory risk (Barcelona froze new licences and has moved to end them,
+    so the premium is contingent on a policy that is being withdrawn).
+
+    Normalised per 100 listings, because 1,783 licences in la Dreta de l'Eixample against
+    852 listings is a different market from 573 in el Poble Sec against far fewer.
+    """
+    m = _t("re_barri_master", ("codi_barri", "nom_barri", "hut_licences", "hut_places"))
+    lf = _scope(_t("listings_fact", ("codi_barri", "property_type", "price_per_m2", "built_m2")))
+    lf = lf[lf.codi_barri.notna()]
+    stock = lf.groupby(lf.codi_barri.astype(int)).size()
+    out = []
+    for _, r in m.iterrows():
+        if pd.isna(r.hut_licences):
+            continue
+        code = int(r.codi_barri)
+        listed = int(stock.get(code, 0))
+        if listed < min_listings:
+            continue
+        out.append(dict(codi_barri=code, barri=r.nom_barri, licences=int(r.hut_licences),
+                        places=int(r.hut_places) if pd.notna(r.hut_places) else None,
+                        listed=listed, per_100=round(r.hut_licences / listed * 100, 1)))
+    return sorted(out, key=lambda r: -r["per_100"])
 
 
 def competition_set(pk, size_tol=0.25):
@@ -946,6 +998,9 @@ MAP_METRICS = {
     # barri grain: it needs the notarial transaction rate, which resolves at barri
     "absorption": ("Months of inventory", "{:,.1f} mo", None, "absorption"),
     "leads": ("Listing prospects per rival listing", "{:,.2f}", None, "leads"),
+    # tourist pressure: a yield driver AND a regulatory risk for tenanted residential,
+    # which is exactly the stock the client buys. 10,621 licences, unread until now.
+    "hut": ("Tourist licences per 100 listings", "{:,.1f}", None, "hut"),
     # forward-looking, postcode grain only: the certificates carry a postcode, not a barri,
     # and inventing one by bridging would dress a filing in geography it never had
     "intent_sale": ("Sale intent filed (12m)", "{:,.0f}", None, "intent_sale"),
@@ -978,6 +1033,9 @@ def map_barri(metric="ppm2", transaction="sale"):
     if how == "leads":
         return {r["codi_barri"]: dict(value=r["per_listing"], n=r["listed"], name=r["barri"])
                 for r in listing_leads()}
+    if how == "hut":
+        return {r["codi_barri"]: dict(value=r["per_100"], n=r["licences"], name=r["barri"])
+                for r in tourist_pressure()}
     out = {}
     for code, g in lf.groupby(lf.codi_barri.astype(int)):
         if len(g) < MIN_CELL:
