@@ -86,6 +86,45 @@
   </div>
 </div>
 
+{% if absorb %}
+<div class="twocol">
+  <!-- how hard is it to sell: live stock over REALISED transactions -->
+  <div class="chartcard">
+    <div class="charthead"><div class="ct">Months of inventory <span class="ctsub">— fastest and slowest</span></div>
+      <div class="legend"><span class="lg">city {{absorb_city.months}} mo</span></div></div>
+    <svg viewBox="0 0 {{absorb.W}} {{absorb.H}}" preserveAspectRatio="xMidYMid meet">
+      {% for r in absorb.rows %}
+      <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"
+            fill-opacity="{{ '1' if r.emph else '0.4' }}"><title>{{r.label}}: {{r.val}} months</title></rect>
+      <text class="barcat" x="{{absorb.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}}</text>
+      <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
+      {% endfor %}
+    </svg>
+    <div class="note sm">Stock on the market divided by the monthly transaction rate. Days-on-market
+      cannot answer this: the listings we can see are the ones that have <em>not</em> sold, so their
+      DOM is a survivor statistic. Balanced is 5 to 6 months; solid bars are the slow end.</div>
+  </div>
+
+  <!-- where the listings are to be won -->
+  <div class="chartcard">
+    <div class="charthead"><div class="ct">Listing prospects per rival listing <span class="ctsub">— where to farm</span></div>
+      <div class="legend"><span class="lg">cèdules expiring or in process</span></div></div>
+    <svg viewBox="0 0 {{leads.W}} {{leads.H}}" preserveAspectRatio="xMidYMid meet">
+      {% for r in leads.rows %}
+      <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"><title>{{r.label}}: {{r.val}}</title></rect>
+      <text class="barcat" x="{{leads.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}}</text>
+      <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
+      {% endfor %}
+    </svg>
+    <div class="note sm">A cèdula d'habitabilitat is legally required to sell, and it expires, so an
+      expiring one is an owner who must act before they can transact. Counted per <em>competing</em>
+      listing, because prospects are worth less where rivals are already thick. No owner is named:
+      this is geography, not a contact list. Read it against inventory on the left, since a barri can
+      be rich in prospects and still slow to clear.</div>
+  </div>
+</div>
+{% endif %}
+
 <div class="note">Every figure above reads live from LanceDB in the Deathstar-Lakehouse (Bartholdi tenant),
 keyed through re_dim_geography. Sources are tagged per metric.</div>
 

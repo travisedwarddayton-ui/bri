@@ -283,10 +283,19 @@ def market():
                       "Cèdules d'habitabilitat granted":(S3,[float(align.get(str(y), 0)) for y in ty])},
                      ty, unit="", trend_of="Residential transactions", trend_skip_last=1)
     stock = barchart(ask_rows, pl=168)
+    # how hard is it to sell here, and where are the listings to win
+    ac = data.absorption_city()
+    fastest = ac["fastest"] + ac["slowest"] if ac else []
+    absorb = barchart([(f"{r['barri'][:24]}", r["months"]) for r in fastest], W=760, pl=210,
+                      pr=64, emph={r["barri"][:24] for r in ac["slowest"]}) if ac else None
+    lead_rows = data.listing_leads()[:8]
+    leads = barchart([(f"{r['barri'][:24]} ({r['listed']} listed)", r["per_listing"])
+                      for r in lead_rows], W=760, pl=230, pr=64) if lead_rows else None
     mombar = barchart([(d, v) for d, v in mom], pl=168, signed=True)
     return render_template("market.html", active="market", kpis=kpis, line=line,
                            stock=stock, mombar=mombar, s3=S3, pipeline=data.demand_pipeline(),
-                           ced=data.cedula_pipeline(),
+                           ced=data.cedula_pipeline(), absorb=absorb, leads=leads,
+                           absorb_city=ac, lead_rows=lead_rows,
                            seq=SEQ, good=GOOD, bad=BAD, s1=S1)
 
 @app.route("/img/<pid>/<int:idx>.jpg")
@@ -453,6 +462,11 @@ TOOLS = {
  "stock_by_type": "how the market splits by BUILDING TYPE — flats vs houses vs penthouses vs "
                   "studios: counts, median EUR/m2, median size, median days on market. Use this "
                   "for any 'apartments vs houses' question (bar)",
+ "prospecting": "WHERE TO WIN LISTINGS and HOW HARD stock is to sell: months of inventory per "
+                "barri (live stock over realised transactions) and listing prospects per rival "
+                "listing (cedules expiring or in process). Use for 'where should I prospect', "
+                "'where should I farm', 'how hard is it to sell in X', 'which areas move "
+                "fastest', 'where is there too much competition' (bar)",
  "demand_intent": "LEADING indicator of supply and demand: energy certificates filed per "
                   "postcode, which by law precede any sale or rental listing and state which "
                   "of the two they are for. Use for anything about where the market is HEADING, "
@@ -535,6 +549,29 @@ def _run_tool(tool, postcode, question):
                   "This is NOT the energy certificate, which is required to advertise rather than "
                   "to complete and leads listings instead of deeds.")
         return (txt, _line_svg(line, "Residential transactions per year"))
+    if tool == "prospecting":
+        a = data.absorption_city()
+        leads = data.listing_leads()
+        top = leads[:8]
+        txt = (f"WHERE TO WIN LISTINGS AND HOW FAST STOCK MOVES. Citywide absorption is "
+               f"{a['months']} months of inventory ({a['listings']:,} listings against "
+               f"{a['tx12m']:,} transactions in 12 months); balanced is 5-6 months, below that "
+               f"the seller sets terms and above it the buyer does. Fastest-clearing barris: "
+               + ", ".join(f"{r['barri']} {r['months']}mo" for r in a["fastest"])
+               + ". Slowest: " + ", ".join(f"{r['barri']} {r['months']}mo" for r in a["slowest"])
+               + ". PROSPECTING, from cedules d'habitabilitat that expire within 12 months or are "
+                 "in process (a cedula is legally required to sell, so an expiring one is an owner "
+                 "who must act), divided by the listings already competing there: "
+               + "; ".join(f"{r['barri']} {r['per_listing']} per rival listing ({r['expiring']} "
+                           f"expiring, {r['in_process']} in process, {r['listed']} listed, "
+                           f"{r['months']}mo inventory)" for r in top)
+               + ". Read the two together and say so: a barri can be rich in prospects and still "
+                 "slow to clear, and that is a different pitch. No owner is named anywhere in this "
+                 "data. Also note that pricing above peers does NOT predict time on market here, so "
+                 "never advise a price cut as a route to a faster sale.")
+        return (txt, _bar_svg(barchart([(f"{r['barri'][:26]} ({r['months']}mo)", r["per_listing"])
+                                        for r in top], pl=230),
+                              "Listing prospects per rival listing"))
     if tool == "demand_intent":
         p = data.demand_pipeline()
         rows = data.intent_by_postcode()
