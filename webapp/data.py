@@ -527,7 +527,21 @@ def _intent_line():
         top = intent_by_postcode()[:5]
     except Exception:
         return "Forward supply signal: unavailable."
+    try:
+        a = absorption_city()
+        absorb = (f"ABSORPTION: citywide {a['months']} months of inventory "
+                  f"({a['listings']:,} listings on the market against {a['tx12m']:,} transactions "
+                  f"in 12 months). Balanced is 5-6 months; below that the seller sets terms, above "
+                  f"it the buyer does. Fastest-clearing barris: "
+                  + ", ".join(f"{r['barri']} {r['months']}mo" for r in a["fastest"])
+                  + ". Slowest: " + ", ".join(f"{r['barri']} {r['months']}mo" for r in a["slowest"])
+                  + ". NOTE: pricing above peers does NOT predict time on market in this data "
+                    "(within a size band the spread is only 69-89 days across the whole premium "
+                    "range), so never advise a price cut as a way to sell faster.\n")
+    except Exception:
+        absorb = ""
     return (
+        absorb +
         "FORWARD SIGNALS. Two DIFFERENT legal instruments — do not conflate them:\n"
         f"(a) ENERGY CERTIFICATE, required to ADVERTISE a dwelling and states whether it is for "
         f"sale or rent, so it leads LISTINGS. Data to {p['latest']}: last 90 days {p['sale90']:,} "
@@ -819,6 +833,8 @@ MAP_METRICS = {
     "dom": ("Median days on market", "{:,.0f}d", "days_on_market", "median"),
     "cuts": ("Share with a price cut", "{:.0f}%", "price_cut_count", "cut_share"),
     "size": ("Median size", "{:,.0f} m²", "built_m2", "median"),
+    # barri grain: it needs the notarial transaction rate, which resolves at barri
+    "absorption": ("Months of inventory", "{:,.1f} mo", None, "absorption"),
     # forward-looking, postcode grain only: the certificates carry a postcode, not a barri,
     # and inventing one by bridging would dress a filing in geography it never had
     "intent_sale": ("Sale intent filed (12m)", "{:,.0f}", None, "intent_sale"),
@@ -845,6 +861,9 @@ def map_barri(metric="ppm2", transaction="sale"):
                                      "days_on_market", "price_cut_count", "built_m2",
                                      "property_key")))
     lf = lf[(lf.transaction_type == transaction) & lf.codi_barri.notna()]
+    if how == "absorption":
+        return {r["codi_barri"]: dict(value=r["months"], n=r["listings"], name=r["barri"])
+                for r in absorption_by_barri()}
     out = {}
     for code, g in lf.groupby(lf.codi_barri.astype(int)):
         if len(g) < MIN_CELL:
@@ -1036,6 +1055,62 @@ def demand_pipeline():
         tx_delta=round((tx_recent / tx_prior - 1) * 100, 1) if tx_prior else 0.0,
         ratio=round(sale90 / listed, 2) if listed else None,
         median_dom=int(lf.days_on_market.median()) if lf.days_on_market.notna().any() else None)
+
+
+def absorption_by_barri(min_listings=10):
+    """Months of inventory: stock on the market divided by the monthly transaction rate.
+
+    The question an agent actually has is "how hard is it to sell here", and the tempting
+    answer, days-on-market, cannot give it: the stock we can see is by definition the stock
+    that has NOT sold, so its DOM is a survivor statistic. Absorption avoids that by putting
+    live supply over REALISED demand (notarial transactions), which is observed independently
+    of whether any given listing sold.
+
+    Tested and rejected on the way here: pricing above peers does not predict time on market
+    in this data. Across quintiles the cheapest stock sits LONGEST (104d median, 39% cut) and
+    the dearest sits 83d, and within a single size band the whole spread collapses to 69-89
+    days. The first pattern was a size-mix confound, and what remains is too weak to price
+    against. So there is no "cut 5% to sell faster" model here, because the data does not
+    support one.
+
+    Balanced is roughly 5-6 months. Below that the seller sets terms; above it the buyer does.
+    """
+    lf = _scope(_t("listings_fact", ("codi_barri", "nom_barri", "property_type",
+                                     "price_per_m2", "built_m2", "days_on_market")))
+    lf = lf[lf.codi_barri.notna()]
+    stock = lf.groupby(lf.codi_barri.astype(int))
+    n_by = stock.size()
+    ppm2_by = stock.price_per_m2.median()
+    dom_by = stock.days_on_market.median()
+
+    bm = _t("re_barri_master", ("codi_barri", "nom_barri", "tx_recent_12m", "tx_prior_12m"))
+    bm = bm[bm.tx_recent_12m.notna() & (bm.tx_recent_12m > 0)]
+    out = []
+    for _, r in bm.iterrows():
+        code = int(r.codi_barri)
+        n = int(n_by.get(code, 0))
+        if n < min_listings:
+            continue
+        per_month = float(r.tx_recent_12m) / 12
+        out.append(dict(
+            codi_barri=code, barri=r.nom_barri, listings=n, tx12m=int(r.tx_recent_12m),
+            months=round(n / per_month, 1),
+            ppm2=int(ppm2_by.get(code)) if pd.notna(ppm2_by.get(code)) else None,
+            dom=int(dom_by.get(code)) if pd.notna(dom_by.get(code)) else None,
+            momentum=(round((r.tx_recent_12m / r.tx_prior_12m - 1) * 100, 1)
+                      if r.tx_prior_12m else None)))
+    out.sort(key=lambda r: r["months"])
+    return out
+
+
+def absorption_city():
+    rows = absorption_by_barri()
+    if not rows:
+        return None
+    listings = sum(r["listings"] for r in rows)
+    tx = sum(r["tx12m"] for r in rows)
+    return dict(months=round(listings / (tx / 12), 1), listings=listings, tx12m=tx,
+                barris=len(rows), fastest=rows[:5], slowest=rows[-5:])
 
 
 def map_properties(barri=None, postcode=None, transaction="sale", limit=300):
