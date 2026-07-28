@@ -57,7 +57,18 @@
   </a>
   {% endfor %}
 </div>
-{% if not props %}<div class="note">No listings match. Try clearing the filter.</div>{% endif %}
+{% if not props %}
+  {% if op == 'rent' %}
+  <div class="note">No rental stock is held yet, so this filter is empty for a reason rather than by
+    accident. Every listing in the model is a sale: fotocasa's rent path serves an interruption page and
+    habitaclia's rent list returns no cards, so each rent crawl has emitted zero rows. Rent asking prices
+    are also legally invalid as a yield input here (Barcelona is a zona tensionada, where the cap and the
+    INCASOL registered rents are the valid source), which is why this is a licensing question rather than
+    a crawling one.</div>
+  {% else %}
+  <div class="note">No listings match. Try clearing the filter.</div>
+  {% endif %}
+{% endif %}
 
 {% if pg.pages > 1 %}
 <nav class="pager" aria-label="Listing pages">

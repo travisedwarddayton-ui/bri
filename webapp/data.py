@@ -214,16 +214,20 @@ def _postcode_barris(pc, floor=0.05):
 
 # ---- Market Trends ----
 def market_kpis():
-    lf = _t("listings_fact", ("price_per_m2", "days_on_market", "price_cut_count"))
-    valid = lf[(lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000)]
+    raw = _t("listings_fact", ("price_per_m2", "days_on_market", "price_cut_count",
+                               "property_type", "built_m2", "transaction_type"))
+    # the KPI now counts what the rest of the app counts: the in-scope stock. The raw fact
+    # total is carried as the caption so the difference is visible instead of contradictory
+    lf = _scope(raw)
     bm = _t("re_barri_master", ("tx_recent_12m", "tx_prior_12m"))
     tr, tp = int(bm.tx_recent_12m.sum()), int(bm.tx_prior_12m.sum())
     delta = (tr / tp - 1) * 100 if tp else 0
     reduced = (lf.price_cut_count.fillna(0) > 0).mean() * 100
     return [
-        dict(label="Median asking / m²", value=f"€{valid.price_per_m2.median():,.0f}", delta="fact_listing", tone="neutral"),
+        dict(label="Median asking / m²", value=f"€{lf.price_per_m2.median():,.0f}", delta="fact_listing", tone="neutral"),
         dict(label="Median days on market", value=f"{lf.days_on_market.median():.0f}", delta="fact_listing", tone="neutral"),
-        dict(label="Active listings", value=f"{len(lf):,}", delta="deduped across portals", tone="neutral"),
+        dict(label="Active listings", value=f"{len(lf):,}",
+             delta=f"in scope, of {len(raw):,} deduped", tone="neutral"),
         dict(label="Listings price-reduced", value=f"{reduced:.0f}%", delta="fact_listing", tone="bad"),
         dict(label="Transactions (12m)", value=f"{tr:,}", delta="fact_transaction", tone="neutral"),
         dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="signal_demand_momentum", tone="good" if delta >= 0 else "bad"),
@@ -268,8 +272,11 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
             "district", "postcode", "current_price", "price_per_m2", "built_m2", "rooms",
             "baths", "days_on_market", "is_rented_with_tenants", "is_auctioned", "price_cut_count",
             "image_count", "source_listing_ids", "street")
-    lf = _t("listings_fact", cols)
-    lf = lf[(lf.price_per_m2 > 1000) & (lf.price_per_m2 < 25000) & (lf.built_m2 > 15)]
+    # ONE scope definition for the whole app. The grid used to carry its own thresholds
+    # (ppm2 < 25000, m2 > 15) while ACM, the map and the demand signal used _scope
+    # (< 20000, > 20), so the same product reported 11,192 listings on one page and 11,159
+    # on another. Different numbers for the same thing is a bug even when both are right.
+    lf = _scope(_t("listings_fact", cols))
     if op:
         lf = lf[lf.transaction_type == op]
     if q:
@@ -331,7 +338,18 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
                      first=start + 1 if out else 0, last=start + len(out),
                      jump=sorted(near))
 
-def listing_count(): return len(_t("listings_fact", ("property_key",)))
+def listing_count():
+    """In-scope stock, the same number every other surface reports."""
+    return len(_scope(_t("listings_fact", ("property_key", "property_type", "price_per_m2",
+                                           "built_m2"))))
+
+
+def transaction_types():
+    """What the fact table actually holds. The rent filter offers a market we have no
+    stock for: the fotocasa rent path serves an interruption page and habitaclia's rent
+    list returns no cards, so every rent crawl so far has emitted zero rows."""
+    lf = _t("listings_fact", ("transaction_type",))
+    return lf.transaction_type.value_counts().to_dict()
 
 
 # ---- typeahead over the live model (street / barri / district / postcode / reference) ----
