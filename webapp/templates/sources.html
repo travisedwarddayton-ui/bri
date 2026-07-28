@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block subtitle %}Sources{% endblock %}
+{% block main %}
+<div class="pagehead">
+  <div><h1>Sources</h1>
+    <div class="count">Every feed behind this app: what it carries, what it costs, what it powers,
+      and what the missing ones would unlock</div></div>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><span class="kl">Sources mapped</span><b class="kvv">{{sm.total}}</b>
+    <span class="src">re_dim_source</span></div>
+  <div class="kpi"><span class="kl">Live in the lakehouse</span><b class="kvv">{{sm.live}}</b>
+    <span class="src">{{ '{:,}'.format(sm.rows) }} rows</span></div>
+  <div class="kpi"><span class="kl">Open licence</span><b class="kvv">{{sm.open_}}</b>
+    <span class="src">free to use</span></div>
+  <div class="kpi"><span class="kl">Needs licensing</span><b class="kvv">{{sm.licensed}}</b>
+    <span class="src">fee or contract</span></div>
+  <div class="kpi"><span class="kl">Not yet ingested</span><b class="kvv">{{sm.gaps}}</b>
+    <span class="src">named, not hidden</span></div>
+</div>
+
+<div class="chartcard">
+  <div class="charthead"><div class="ct">Working sources <span class="ctsub">— ingested and powering the app</span></div>
+    <div class="legend"><span class="lg">row counts read live off disk</span></div></div>
+  <div class="tablewrap">
+    <table class="comps srctable">
+      <thead><tr><th>Source</th><th>Provider</th><th>Grain</th><th>Rows</th><th>What it powers</th><th>Licence</th></tr></thead>
+      <tbody>
+      {% for r in rows if not r.gap %}
+        <tr>
+          <td><b>{{r.name}}</b><span class="srcsub">{{r.carries}}</span></td>
+          <td>{{r.provider}}</td>
+          <td><span class="grainpill">{{r.grain}}</span></td>
+          <td class="num">{{ '{:,}'.format(r.rows) if r.rows else '—' }}</td>
+          <td class="powers">{{ r.powers or '—' }}</td>
+          <td><span class="lic {{r.licence}}">{{r.licence}}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="chartcard">
+  <div class="charthead"><div class="ct">Not ingested <span class="ctsub">— named on purpose, with what each would unlock</span></div></div>
+  <div class="gapgrid">
+    {% for r in rows if r.gap %}
+    <div class="gap">
+      <span class="gl">{{ r.licence }} · {{ r.status.replace('_',' ') }}</span>
+      <b>{{r.name}}</b>
+      <span class="ga">{{r.provider}} · {{r.grain}}</span>
+      <span class="ga unlock">{{ r.unlocks or r.carries }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="note">The ledger itself is a table in the lakehouse (<b>re_dim_source</b>), not a slide.
+Row counts are read straight off disk on each load rather than from the ledger's own
+<code>rows_in_lake</code> column, which had already gone stale: it reported zero against registers
+holding hundreds of thousands of rows. A source inventory that quotes a number the app is merely
+holding in memory is the failure it exists to prevent.</div>
+{% endblock %}

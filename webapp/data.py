@@ -19,10 +19,34 @@ import pandas as pd
 
 LH = "/mnt/projects/Deathstar-Lakehouse/lance/Bartholdi"
 
-@functools.lru_cache(maxsize=None)
+# Tables are cached, but NOT forever. The crawler writes to this lakehouse while the app is
+# open: listings_fact went 12,406 -> 16,357 during one session and every page kept serving
+# the first number it ever read, because lru_cache has no expiry. A dashboard that silently
+# freezes on its first request is worse than a slow one, so entries age out and the next
+# reader picks up whatever the crawler has landed since.
+_TABLE_TTL = 180
+_tcache = {}
+
+
 def _t(name, cols=None):
+    key = (name, tuple(cols) if cols else None)
+    hit = _tcache.get(key)
+    now = time.time()
+    if hit and now - hit[0] < _TABLE_TTL:
+        return hit[1]
     ds = lance.dataset(f"{LH}/{name}.lance")
-    return ds.to_table(columns=list(cols) if cols else None).to_pandas()
+    df = ds.to_table(columns=list(cols) if cols else None).to_pandas()
+    _tcache[key] = (now, df)
+    return df
+
+
+def table_rows(name):
+    """Live row count straight off disk, no cache: the source ledger must not quote a
+    number the app happens to be holding in memory."""
+    try:
+        return int(lance.dataset(f"{LH}/{name}.lance").count_rows())
+    except Exception:
+        return None
 
 _GRAD = ["linear-gradient(135deg,#2b5bd7,#7aa2f7)", "linear-gradient(135deg,#0e7c66,#4fd1c5)",
          "linear-gradient(135deg,#8b3fbf,#e18bd6)", "linear-gradient(135deg,#d9822b,#f6c177)",
@@ -1117,6 +1141,72 @@ def absorption_by_barri(min_listings=10):
                       if r.tx_prior_12m else None)))
     out.sort(key=lambda r: r["months"])
     return out
+
+
+# "How do I list all the sources" was asked literally in the brief. re_dim_source holds the
+# make-or-buy ledger, but its rows_in_lake was a snapshot that had already gone stale (zeros
+# against tables holding hundreds of thousands of rows), so the count is read live and the
+# ledger is joined to what each source actually POWERS in this app. A source inventory that
+# cannot say what it buys you is a list, not an answer.
+_SOURCE_TABLE = {
+    "listings:aggregated": ("listings_fact", "Sourcing grid, ACM comps, heat map, every €/m²"),
+    "register:energy": ("bcn_real_estate_energy_certificate",
+                        "Forward supply: intent to advertise, sale vs rent, per postcode"),
+    "register:cedula": ("bcn_real_estate_certificate_occupancy",
+                        "Listing prospects, and the completion-side leading series"),
+    "opendata:notarial": ("re_transactions", "Realised demand, absorption, demand momentum"),
+    "opendata:territori": ("re_dim_geography", "The geography spine and the map boundaries"),
+    "opendata:renda": ("re_fact_barri_signal", "Income and Gini per barri in the panel"),
+    "opendata:cadastre": ("re_fact_barri_signal", "Cadastral €/m², the ACM benchmark"),
+    "opendata:turisme": ("re_hut", "Tourist-licence density, a yield and regulation driver"),
+    "opendata:demografia": ("re_barri_profile", "Population and household structure per barri"),
+    "opendata:mercat": ("re_barri_master", "Second-hand asking series per barri"),
+}
+_GAP_UNLOCKS = {
+    "curated:Portal closing prices":
+        "Closing prices, 7+ years. Unlocks true price EVOLUTION and the asking-to-achieved "
+        "gap, the two things this model cannot answer today.",
+    "curated:INCASÒL rental deposit r":
+        "Registered contract rents. Unlocks YIELD, and with it the whole renting half of the "
+        "brief, which portal asking rents cannot legally answer here.",
+    "curated:SERPAVI reference rent i":
+        "The legal rent cap per unit. Pairs with INCASÒL to bound what a tenanted asset can "
+        "actually earn.",
+    "curated:Registro de la Propiedad":
+        "Buyer and seller identity. The only source with names; fee per query, no bulk export.",
+    "curated:Portal listing images":
+        "Photos for condition scoring by a vision model. Condition is the largest unobserved "
+        "variable in price, and 30,740 thumbnails are already captured for it.",
+}
+
+
+def sources():
+    """The source ledger with live counts, what each one powers, and what the gaps would buy."""
+    s = _t("re_dim_source")
+    out = []
+    for _, r in s.iterrows():
+        key = r.source_key
+        tbl, powers = _SOURCE_TABLE.get(key, (None, None))
+        rows = table_rows(tbl) if tbl else None
+        gap = r.status != "ingested"
+        out.append(dict(
+            key=key, name=r["name"], provider=r.provider, domain=r.domain, grain=r.grain,
+            carries=r.what_it_carries, licence=r.licence, status=r.status,
+            table=tbl, rows=rows, powers=powers,
+            unlocks=_GAP_UNLOCKS.get(key) if gap else None,
+            live=bool(rows), gap=gap))
+    order = {"ingested": 0, "available": 1, "gap_licensed": 2}
+    return sorted(out, key=lambda r: (order.get(r["status"], 9), -(r["rows"] or 0)))
+
+
+def source_summary():
+    s = sources()
+    return dict(total=len(s),
+                live=sum(1 for r in s if r["live"]),
+                open_=sum(1 for r in s if r["licence"] == "open"),
+                licensed=sum(1 for r in s if r["licence"] == "licensed"),
+                gaps=sum(1 for r in s if r["gap"]),
+                rows=sum(r["rows"] or 0 for r in s))
 
 
 def listing_leads(min_listings=5):

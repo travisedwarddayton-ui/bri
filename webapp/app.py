@@ -91,8 +91,8 @@ FAVORITES = dict(folders=[dict(id="f-1", name="Client: Marta", count=3), dict(id
                  items=[BY_ID["cf-1001"], BY_ID["cf-1003"], BY_ID["cf-1005"]])
 
 NAV = [("sourcing","Sourcing","▤"),("market","Market","▦"),("map","Heat map","◈"),
-       ("alerts","Alerts","◎"),("favorites","Favorites","♡"),("valuation","ACM","◳"),
-       ("customer","Clients","○"),("chat","Chat","✦")]
+       ("sources","Sources","▣"),("alerts","Alerts","◎"),("favorites","Favorites","♡"),
+       ("valuation","ACM","◳"),("customer","Clients","○"),("chat","Chat","✦")]
 
 # ================= ACM analytics data (grounded in reversed fields) =================
 MONTHS  = ["Aug","Sep","Oct","Nov","Dec","Jan","Feb","Mar","Apr","May","Jun","Jul"]
@@ -325,6 +325,12 @@ def heatmap():
     op = request.args.get("op", "sale")
     return render_template("map.html", active="map", metric=metric, layer=layer, op=op,
                            metrics=data.MAP_METRICS, min_cell=data.MIN_CELL)
+
+@app.route("/sources")
+def sources():
+    """'How do I list all the sources' — asked literally in the brief."""
+    return render_template("sources.html", active="sources", rows=data.sources(),
+                           sm=data.source_summary())
 
 @app.route("/api/map")
 def api_map():
