@@ -745,6 +745,76 @@ def listing_context(pk):
     return "\n".join(L)
 
 
+# ---- map layers ----
+# Two grains, drawn differently ON PURPOSE.
+#   barri     real published polygons (73), so asking metrics are painted as a choropleth
+#   postcode  NO polygons exist for Spanish postcodes here, and the catalog is explicit
+#             that asking prices must stay at postcode and never be allocated into barris
+#             (el Besos contamination). So postcodes are drawn as proportional circles at
+#             the centroid of their own listings, never as painted areas.
+MAP_METRICS = {
+    "ppm2": ("Median asking €/m²", "€{:,.0f}", "price_per_m2", "median"),
+    "price": ("Median asking price", "€{:,.0f}", "current_price", "median"),
+    "supply": ("Listings on the market", "{:,.0f}", "property_key", "count"),
+    "dom": ("Median days on market", "{:,.0f}d", "days_on_market", "median"),
+    "cuts": ("Share with a price cut", "{:.0f}%", "price_cut_count", "cut_share"),
+    "size": ("Median size", "{:,.0f} m²", "built_m2", "median"),
+}
+MIN_CELL = 5                                   # below this a median is noise, not a signal
+
+
+def _agg(df, how, col):
+    if how == "count":
+        return float(len(df))
+    if how == "cut_share":
+        return float((df[col].fillna(0) > 0).mean() * 100)
+    v = df[col].median()
+    return float(v) if pd.notna(v) else None
+
+
+def map_barri(metric="ppm2", transaction="sale"):
+    """Choropleth values keyed by codi_barri, from listings resolved to that barri."""
+    _label, _fmt, col, how = MAP_METRICS.get(metric, MAP_METRICS["ppm2"])
+    lf = _scope(_t("listings_fact", ("codi_barri", "nom_barri", "transaction_type",
+                                     "property_type", "price_per_m2", "current_price",
+                                     "days_on_market", "price_cut_count", "built_m2",
+                                     "property_key")))
+    lf = lf[(lf.transaction_type == transaction) & lf.codi_barri.notna()]
+    out = {}
+    for code, g in lf.groupby(lf.codi_barri.astype(int)):
+        if len(g) < MIN_CELL:
+            continue
+        v = _agg(g, how, col)
+        if v is not None:
+            out[int(code)] = dict(value=round(v, 1), n=int(len(g)),
+                                  name=(g.nom_barri.dropna().iloc[0] if g.nom_barri.notna().any() else ""))
+    return out
+
+
+def map_postcode(metric="ppm2", transaction="sale"):
+    """Postcode values as points: the median lat/lon of that postcode's OWN listings."""
+    _label, _fmt, col, how = MAP_METRICS.get(metric, MAP_METRICS["ppm2"])
+    lf = _scope(_t("listings_fact", ("postcode", "lat", "lon", "transaction_type",
+                                     "property_type", "price_per_m2", "current_price",
+                                     "days_on_market", "price_cut_count", "built_m2",
+                                     "property_key")))
+    lf = lf[(lf.transaction_type == transaction) &
+            lf.postcode.fillna("").str.match(r"^08\d{3}$")]
+    out = []
+    for pc, g in lf.groupby("postcode"):
+        located = g[g.lat.notna() & g.lon.notna()]
+        if len(g) < MIN_CELL or not len(located):
+            continue
+        v = _agg(g, how, col)
+        if v is None:
+            continue
+        out.append(dict(postcode=pc, value=round(v, 1), n=int(len(g)),
+                        located=int(len(located)),
+                        lat=round(float(located.lat.median()), 6),
+                        lon=round(float(located.lon.median()), 6)))
+    return sorted(out, key=lambda r: -r["value"])
+
+
 def stock_by_type(transaction="sale", postcode=None):
     """Split of the market by building type: flats vs houses vs penthouses.
 

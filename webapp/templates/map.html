@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block subtitle %}Heat map{% endblock %}
+{% block main %}
+<div class="pagehead">
+  <div><h1>Heat map</h1>
+    <div class="count" id="mapsub">Barcelona · asking prices on real barri boundaries · fact_listing</div></div>
+</div>
+
+<div class="headtools" style="margin-bottom:14px">
+  <div class="chips" id="layerchips">
+    <button class="chip {{ 'on' if layer=='barri' }}" data-layer="barri" type="button">Barri boundaries</button>
+    <button class="chip {{ 'on' if layer=='postcode' }}" data-layer="postcode" type="button">Postcodes</button>
+  </div>
+  <div class="chips" id="opchips">
+    <button class="chip {{ 'on' if op=='sale' }}" data-op="sale" type="button">For sale</button>
+    <button class="chip {{ 'on' if op=='rent' }}" data-op="rent" type="button">To rent</button>
+  </div>
+  <label class="sortbox">
+    <span>Metric</span>
+    <select id="metric">
+      {% for key, m in metrics.items() %}
+      <option value="{{key}}" {{ 'selected' if key==metric }}>{{ m[0] }}</option>
+      {% endfor %}
+    </select>
+  </label>
+</div>
+
+<div class="mapcard">
+  <div id="map"></div>
+  <div class="maplegend" id="legend"></div>
+  <div class="mapempty" id="mapempty" hidden></div>
+</div>
+
+<div class="note">Barri outlines are the city's published boundaries (73 of them), reprojected from
+ETRS89 / UTM 31N. Postcodes are drawn as points, not areas, for two reasons: there are no official
+postcode polygons here, and asking prices must stay at the grain they were observed at rather than
+being allocated into barris. A cell needs at least {{min_cell}} listings to be shaded at all, so
+thin geography stays blank instead of showing a median built on two flats. Click any area to open
+its listings.</div>
+
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+(function(){
+  // sequential single hue, light to dark: this is magnitude, not identity
+  const RAMP=['#e5edfd','#b9cef8','#87abef','#4f83e1','#1B54EB'];
+  const FMT={{ metrics|tojson }};
+  let layer="{{layer}}", metric="{{metric}}", op="{{op}}", geo=null, gLayer=null, pLayer=null;
+  let fitted=false;   // frame the city once, then leave the user's pan and zoom alone
+
+  const map=L.map('map',{scrollWheelZoom:true,zoomControl:true}).setView([41.3925,2.168],12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+
+  function fmt(v){
+    const f=(FMT[metric]||[])[1]||'{:,.0f}';
+    if(f.indexOf('€')===0) return '€'+Math.round(v).toLocaleString();
+    if(f.indexOf('%')>0)   return Math.round(v)+'%';
+    if(f.indexOf('m²')>0)  return Math.round(v).toLocaleString()+' m²';
+    if(f.indexOf('d')>0 && f.indexOf('{:,.0f}d')===0) return Math.round(v)+'d';
+    return Math.round(v).toLocaleString();
+  }
+  function quantiles(vals){
+    const s=[...vals].sort((a,b)=>a-b), cuts=[];
+    for(let i=1;i<RAMP.length;i++) cuts.push(s[Math.floor(i*s.length/RAMP.length)]);
+    return cuts;
+  }
+  function colorFor(v,cuts){
+    for(let i=0;i<cuts.length;i++) if(v<cuts[i]) return RAMP[i];
+    return RAMP[RAMP.length-1];
+  }
+  function drawLegend(vals,cuts){
+    const el=document.getElementById('legend');
+    if(!vals.length){ el.innerHTML=''; return; }
+    const lo=Math.min(...vals), hi=Math.max(...vals);
+    const edges=[lo,...cuts,hi];
+    el.innerHTML='<div class="lgt">'+((FMT[metric]||[])[0]||'')+'</div>'+
+      RAMP.map((c,i)=>'<span class="lgstep"><i style="background:'+c+'"></i>'+
+        fmt(edges[i])+(i===RAMP.length-1?'+':'–'+fmt(edges[i+1]))+'</span>').join('');
+  }
+  function setEmpty(msg){
+    const e=document.getElementById('mapempty');
+    e.hidden=!msg; e.textContent=msg||'';
+  }
+
+  async function loadGeo(){
+    if(geo) return geo;
+    geo=await (await fetch('/static/geo/barris.geojson')).json();
+    return geo;
+  }
+
+  async function render(){
+    history.replaceState(null,'','/map?layer='+layer+'&metric='+metric+'&op='+op);
+    document.getElementById('mapsub').textContent =
+      'Barcelona · '+((FMT[metric]||[])[0]||'')+' · '+
+      (layer==='barri'?'real barri boundaries':'postcode points')+' · '+
+      (op==='sale'?'for sale':'to rent');
+    const d=await (await fetch('/api/map?layer='+layer+'&metric='+metric+'&op='+op)).json();
+    if(gLayer){map.removeLayer(gLayer); gLayer=null;}
+    if(pLayer){map.removeLayer(pLayer); pLayer=null;}
+
+    if(layer==='barri'){
+      const g=await loadGeo(), vals=Object.values(d.values).map(o=>o.value);
+      if(!vals.length){ drawLegend([],[]); setEmpty('No '+(op==='sale'?'sale':'rent')+' listings meet the minimum cell size at barri grain.'); return; }
+      setEmpty('');
+      const cuts=quantiles(vals);
+      gLayer=L.geoJSON(g,{
+        style:f=>{
+          const v=d.values[String(f.properties.codi_barri)];
+          return v ? {color:'#fff',weight:1,fillColor:colorFor(v.value,cuts),fillOpacity:.82}
+                   : {color:'#fff',weight:1,fillColor:'#dfe5ef',fillOpacity:.35,dashArray:'3 3'};
+        },
+        onEachFeature:(f,lyr)=>{
+          const v=d.values[String(f.properties.codi_barri)];
+          lyr.bindTooltip('<b>'+f.properties.nom_barri+'</b><br>'+
+            (v ? fmt(v.value)+' · '+v.n+' listings' : 'under the minimum cell size')+
+            '<br><span class="tsub">'+f.properties.nom_districte+'</span>',{sticky:true});
+          lyr.on('mouseover',()=>lyr.setStyle({weight:3,color:'#0B1B3A'}));
+          lyr.on('mouseout',()=>gLayer.resetStyle(lyr));
+          if(v) lyr.on('click',()=>location.href='/sourcing?q='+encodeURIComponent(f.properties.nom_barri));
+        }});
+      gLayer.addTo(map);
+      if(!fitted){ map.fitBounds(gLayer.getBounds(),{padding:[14,14]}); fitted=true; }
+      drawLegend(vals,cuts);
+    }else{
+      const pts=d.points||[], vals=pts.map(p=>p.value);
+      if(!vals.length){ drawLegend([],[]); setEmpty('No postcode has enough listings to plot.'); return; }
+      setEmpty('');
+      const cuts=quantiles(vals), maxN=Math.max(...pts.map(p=>p.n));
+      pLayer=L.layerGroup(pts.map(p=>{
+        const r=8+22*Math.sqrt(p.n/maxN);          // area, not radius, tracks the count
+        const c=L.circleMarker([p.lat,p.lon],{radius:r,color:'#fff',weight:1.5,
+                  fillColor:colorFor(p.value,cuts),fillOpacity:.85});
+        c.bindTooltip('<b>'+p.postcode+'</b><br>'+fmt(p.value)+' · '+p.n+' listings'+
+          '<br><span class="tsub">plotted at the median position of its own listings</span>',{sticky:true});
+        c.on('click',()=>location.href='/valuation?pc='+encodeURIComponent(p.postcode));
+        return c;
+      })).addTo(map);
+      if(!fitted){ map.fitBounds(L.latLngBounds(pts.map(p=>[p.lat,p.lon])),{padding:[40,40]}); fitted=true; }
+      drawLegend(vals,cuts);
+    }
+  }
+
+  document.getElementById('metric').addEventListener('change',e=>{metric=e.target.value;render();});
+  document.querySelectorAll('#layerchips .chip').forEach(b=>b.addEventListener('click',()=>{
+    layer=b.dataset.layer;
+    document.querySelectorAll('#layerchips .chip').forEach(x=>x.classList.toggle('on',x===b));
+    render();
+  }));
+  document.querySelectorAll('#opchips .chip').forEach(b=>b.addEventListener('click',()=>{
+    op=b.dataset.op;
+    document.querySelectorAll('#opchips .chip').forEach(x=>x.classList.toggle('on',x===b));
+    render();
+  }));
+  render();
+})();
+</script>
+{% endblock %}

@@ -24,3 +24,6 @@ logs/
 # Drop the files into static/fonts/ locally; the CSS falls back to the system stack.
 static/fonts/
 webapp/static/fonts/
+
+# Leaflet is vendored (static/vendor/leaflet) rather than pulled from a CDN at runtime,
+# and the barri GeoJSON is derived public open data. Both are tracked on purpose.

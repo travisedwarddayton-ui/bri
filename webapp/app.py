@@ -87,9 +87,9 @@ ALERTS = [
 FAVORITES = dict(folders=[dict(id="f-1", name="Client: Marta", count=3), dict(id="f-2", name="Investment shortlist", count=2)],
                  items=[BY_ID["cf-1001"], BY_ID["cf-1003"], BY_ID["cf-1005"]])
 
-NAV = [("sourcing","Sourcing","▤"),("market","Market","▦"),("alerts","Alerts","◎"),
-       ("favorites","Favorites","♡"),("valuation","ACM","◳"),("customer","Clients","○"),
-       ("chat","Chat","✦")]
+NAV = [("sourcing","Sourcing","▤"),("market","Market","▦"),("map","Heat map","◈"),
+       ("alerts","Alerts","◎"),("favorites","Favorites","♡"),("valuation","ACM","◳"),
+       ("customer","Clients","○"),("chat","Chat","✦")]
 
 # ================= ACM analytics data (grounded in reversed fields) =================
 MONTHS  = ["Aug","Sep","Oct","Nov","Dec","Jan","Feb","Mar","Apr","May","Jun","Jul"]
@@ -293,6 +293,28 @@ def listing_photo_full(pid, idx):
     resp = app.response_class(blob, mimetype=mime)
     resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
+
+@app.route("/map")
+def heatmap():
+    metric = request.args.get("metric", "ppm2")
+    if metric not in data.MAP_METRICS:
+        metric = "ppm2"
+    layer = request.args.get("layer", "barri")
+    op = request.args.get("op", "sale")
+    return render_template("map.html", active="map", metric=metric, layer=layer, op=op,
+                           metrics=data.MAP_METRICS, min_cell=data.MIN_CELL)
+
+@app.route("/api/map")
+def api_map():
+    """Values for the choropleth. Barri and postcode are separate grains, never mixed."""
+    metric = request.args.get("metric", "ppm2")
+    op = request.args.get("op", "sale")
+    if request.args.get("layer") == "postcode":
+        rows = data.map_postcode(metric, op)
+        return jsonify(layer="postcode", metric=metric, points=rows)
+    cells = data.map_barri(metric, op)
+    return jsonify(layer="barri", metric=metric,
+                   values={str(k): v for k, v in cells.items()})
 
 @app.route("/property/<pid>")
 def property_detail(pid):
