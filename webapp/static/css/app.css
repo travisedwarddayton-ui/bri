@@ -91,7 +91,48 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
 .maplegend .lgstep i{width:14px;height:14px;border-radius:4px;flex:0 0 auto;border:1px solid rgba(11,27,58,.08)}
 .mapempty{position:absolute;inset:auto 0 0 0;top:50%;transform:translateY(-50%);z-index:500;
   text-align:center;color:var(--muted);font-size:14px;background:rgba(255,255,255,.92);padding:14px}
-@media(max-width:760px){#map{height:60vh}.maplegend{max-width:64vw;left:10px;bottom:10px}}
+.mappanel{position:absolute;top:12px;right:12px;bottom:12px;width:330px;z-index:600;background:#fff;
+  border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(11,27,58,.18);
+  display:flex;flex-direction:column;overflow:hidden}
+.mappanel[hidden]{display:none}
+.mphead{display:flex;align-items:flex-start;gap:10px;padding:13px 14px;border-bottom:1px solid var(--line)}
+.mphead b{font-size:15px;display:block}
+.mphead .mpsub{font-size:11.5px;color:var(--muted);display:block;margin-top:2px}
+.mpclose{margin-left:auto;background:none;border:none;color:var(--muted);font-size:15px;cursor:pointer;
+  width:26px;height:26px;border-radius:8px;flex:0 0 auto}
+.mpclose:hover{background:#f4f6fb;color:var(--ink)}
+.mplist{flex:1;overflow-y:auto;padding:8px}
+.mpitem{display:flex;gap:10px;padding:8px;border-radius:10px}
+.mpitem:hover{background:#f4f6fb}
+.mpitem img,.mpnoimg{width:64px;height:52px;border-radius:8px;object-fit:cover;flex:0 0 auto;
+  background:linear-gradient(135deg,#dfe6f5,#eef2fa)}
+.mpmeta{display:flex;flex-direction:column;min-width:0;gap:1px}
+.mpmeta b{font-size:14px}
+.mpwhere{font-size:12px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mpfacts{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mpcut{color:var(--down);font-weight:600}
+.mpempty{padding:16px;color:var(--muted);font-size:13px}
+.mpall{margin:10px;justify-content:center}
+.lg-short{display:none}
+@media(max-width:760px){
+  /* the map is the page on a phone, so the filters get one scrollable line and the
+     canvas gets the rest of the screen instead of a 60vh letterbox under three rows */
+  .maptools{flex-wrap:nowrap;overflow-x:auto;gap:8px;padding-bottom:4px;
+    scrollbar-width:none;-ms-overflow-style:none}
+  .maptools::-webkit-scrollbar{display:none}
+  .maptools .chips{flex-wrap:nowrap;flex:0 0 auto}
+  .maptools .chip{white-space:nowrap}
+  .maptools .sortbox{flex:0 0 auto}
+  .maptools .sortbox select{max-width:52vw}
+  .lg-full{display:none}
+  .lg-short{display:inline}
+  #map{height:max(58vh,calc(100dvh - 250px))}
+  .maplegend{max-width:60vw;left:10px;bottom:10px;padding:9px 11px}
+  .maplegend .lgstep{font-size:11.5px}
+  /* panel is a bottom sheet; the legend would sit under it, so it steps aside */
+  .mappanel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:52%}
+  .mapcard.panel-open .maplegend{display:none}
+}
 
 /* ---------- pagination ---------- */
 .pager{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px}

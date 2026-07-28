@@ -316,6 +316,15 @@ def api_map():
     return jsonify(layer="barri", metric=metric,
                    values={str(k): v for k, v in cells.items()})
 
+@app.route("/api/map/properties")
+def api_map_properties():
+    """The listings inside one shaded cell, for the map's detail panel."""
+    barri = request.args.get("barri")
+    pc = request.args.get("pc")
+    rows = data.map_properties(barri=barri or None, postcode=pc or None,
+                               transaction=request.args.get("op", "sale"))
+    return jsonify(count=len(rows), exact=sum(1 for r in rows if r["exact"]), properties=rows)
+
 @app.route("/property/<pid>")
 def property_detail(pid):
     p = data.property_detail(pid) or abort(404)

@@ -815,6 +815,51 @@ def map_postcode(metric="ppm2", transaction="sale"):
     return sorted(out, key=lambda r: -r["value"])
 
 
+def map_properties(barri=None, postcode=None, transaction="sale", limit=300):
+    """The individual listings behind a shaded cell, for plotting inside it.
+
+    geo_precision is carried through and NOT hidden: 'street_number' and 'street' put the
+    pin on the right block, 'district' means the address only ever resolved to a district
+    and the point is indicative. Both are returned so the map can draw them differently;
+    silently mixing them would dress a district-level guess as a building.
+    """
+    cols = ("property_key", "codi_barri", "postcode", "lat", "lon", "geo_precision",
+            "transaction_type", "property_type", "current_price", "price_per_m2", "built_m2",
+            "rooms", "baths", "days_on_market", "price_cut_count", "street", "street_number",
+            "nom_barri", "image_count", "source_listing_ids", "is_rented_with_tenants")
+    lf = _scope(_t("listings_fact", cols))
+    lf = lf[(lf.transaction_type == transaction) & lf.lat.notna() & lf.lon.notna()]
+    if barri is not None:
+        lf = lf[lf.codi_barri == int(barri)]
+    if postcode:
+        lf = lf[lf.postcode == postcode]
+    lf = lf.sort_values("current_price", ascending=False).head(limit)
+
+    def where(r):
+        st = str(r.street).strip() if pd.notna(r.street) else ""
+        num = str(r.street_number).strip() if pd.notna(r.street_number) else ""
+        if st and num.isdigit():
+            return f"{st.title()} {int(num)}"
+        return st.title() or (r.nom_barri or r.postcode or "Barcelona")
+
+    out = []
+    for _, r in lf.iterrows():
+        out.append(dict(
+            id=r.property_key, lat=round(float(r.lat), 6), lon=round(float(r.lon), 6),
+            precision=r.geo_precision or "none",
+            exact=bool(r.geo_precision in ("street", "street_number")),
+            price=int(r.current_price) if pd.notna(r.current_price) else 0,
+            ppm2=int(r.price_per_m2) if pd.notna(r.price_per_m2) else 0,
+            m2=int(r.built_m2) if pd.notna(r.built_m2) else 0,
+            rooms=int(r.rooms) if pd.notna(r.rooms) else 0,
+            dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
+            cut=int(r.price_cut_count) if pd.notna(r.price_cut_count) else 0,
+            tenanted=bool(r.is_rented_with_tenants) if pd.notna(r.is_rented_with_tenants) else False,
+            type=_type_label(r.property_type), where=where(r),
+            photo=_photo_count(r.image_count, r.source_listing_ids) > 0))
+    return out
+
+
 def stock_by_type(transaction="sale", postcode=None):
     """Split of the market by building type: flats vs houses vs penthouses.
 
