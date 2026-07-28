@@ -151,6 +151,42 @@
 </div>
 {% endif %}
 
+{% if comp %}
+<!-- the shortlist a buyer actually sees, and how fast this barri clears -->
+<div class="chartcard">
+  <div class="charthead">
+    <div class="ct">Competition <span class="ctsub">— the shortlist a buyer actually sees</span></div>
+    <div class="legend"><span class="lg">{{comp.barri}} · {{comp.type}} · {{comp.size_lo}}–{{comp.size_hi}} m²</span></div>
+  </div>
+  {% if comp.n_rivals < 5 %}
+  <div class="note sm">Only {{comp.n_rivals}} comparable rival{{ 's' if comp.n_rivals != 1 }} at this size
+    and type in {{comp.barri}}. That is too thin to rank against, so no position is quoted.
+    {% if comp.months %}The barri carries <b>{{comp.months}} months</b> of inventory.{% endif %}</div>
+  {% else %}
+  <div class="kpis" style="margin-bottom:0">
+    <div class="kpi"><span class="kl">Rivals</span><b class="kvv">{{comp.n_rivals}}</b>
+      <span class="src">same barri, type, ±25% size</span></div>
+    <div class="kpi"><span class="kl">Price rank</span><b class="kvv">{{comp.rank}}<span style="font-size:15px">/{{comp.n_rivals+1}}</span></b>
+      <span class="src">dearer than {{comp.pct}}% of them</span></div>
+    <div class="kpi"><span class="kl">Against rival median</span>
+      <b class="kvv" style="color:{{ bad if comp.vs_rivals > 0 else good }}">{{ '%+.1f'|format(comp.vs_rivals) }}%</b>
+      <span class="src">€{{ '{:,}'.format(comp.rival_median) }}/m² median</span></div>
+    <div class="kpi"><span class="kl">Rivals that cut</span><b class="kvv">{{comp.rival_cut_share}}%</b>
+      <span class="src">{{ comp.rival_dom ~ 'd median on market' if comp.rival_dom else 'on market' }}</span></div>
+    {% if comp.months %}<div class="kpi"><span class="kl">Barri inventory</span><b class="kvv">{{comp.months}}<span style="font-size:15px"> mo</span></b>
+      <span class="src">5–6 is balanced</span></div>{% endif %}
+  </div>
+  <div class="note sm">A buyer with a budget and a barri in mind sees a shortlist, not the city, so
+    rivals are same barri, same building type, floor area within 25%. Rank inside that shortlist is the
+    lever an agent controls; the barri's absorption rate is the weather.
+    Entering the cheapest quarter of this shortlist means about
+    <b>€{{ '{:,}'.format(comp.undercut_price) }}</b> (€{{ '{:,}'.format(comp.undercut_to) }}/m²) —
+    stated as arithmetic, not advice: across this market pricing above peers does <em>not</em> predict a
+    slower sale, so a cut buys position, not certainty.</div>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if c %}
 <!-- per-listing analyst: same streaming reasoning as the main chat, context narrowed to this asset -->
 <div class="chartcard listingchat">

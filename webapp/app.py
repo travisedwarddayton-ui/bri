@@ -368,7 +368,7 @@ def property_detail(pid):
     dist = histchart(c["dist"]["values"], 0, 0, c["dist"]["subject"], W=760, H=200) if c else None
     return render_template("property.html", p=p, c=c, active="sourcing", bench=bench,
                            types=types, sizes=sizes, dist=dist, seq=SEQ, s1=S1, s2=S2,
-                           good=GOOD, bad=BAD)
+                           good=GOOD, bad=BAD, comp=data.competition_set(pid))
 
 @app.route("/alerts")
 def alerts(): return render_template("alerts.html", alerts=ALERTS, active="alerts")

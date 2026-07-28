@@ -758,6 +758,54 @@ def acm_charts(postcode="08002", min_n=3, top_streets=8):
                 n_here=len(here), n_types=len(by_type), n_streets=len(by_street))
 
 
+def competition_set(pk, size_tol=0.25):
+    """The listings this one is actually losing to, and where it sits among them.
+
+    A buyer with a budget and a barri in mind sees a shortlist, not the city, so the rival
+    set is same barri, same building type, and within +/-25% floor area. Rank inside that
+    set is the one lever an agent controls; the barri's absorption rate is the weather.
+    """
+    cols = ("property_key", "codi_barri", "nom_barri", "property_type", "price_per_m2",
+            "built_m2", "current_price", "days_on_market", "price_cut_count", "street",
+            "street_number", "image_count", "source_listing_ids")
+    lf = _scope(_t("listings_fact", cols))
+    me = lf[lf.property_key == pk]
+    if not len(me):
+        return None
+    r = me.iloc[0]
+    if pd.isna(r.codi_barri) or pd.isna(r.built_m2):
+        return None
+
+    lo, hi = float(r.built_m2) * (1 - size_tol), float(r.built_m2) * (1 + size_tol)
+    rivals = lf[(lf.codi_barri == r.codi_barri) &
+                (lf.property_type == r.property_type) &
+                (lf.built_m2.between(lo, hi)) &
+                (lf.property_key != pk)]
+    n = len(rivals)
+    absorb = next((a for a in absorption_by_barri()
+                   if a["codi_barri"] == int(r.codi_barri)), None)
+    if not n:
+        return dict(pk=pk, n_rivals=0, barri=r.nom_barri, type=_type_label(r.property_type),
+                    size_lo=int(lo), size_hi=int(hi), months=absorb["months"] if absorb else None,
+                    ppm2=int(r.price_per_m2), cheaper=0, rank=1, pct=0,
+                    rival_median=None, rival_cut_share=None, dom=None, rival_dom=None)
+
+    cheaper = int((rivals.price_per_m2 < r.price_per_m2).sum())
+    return dict(
+        pk=pk, n_rivals=n, barri=r.nom_barri, type=_type_label(r.property_type),
+        size_lo=int(lo), size_hi=int(hi),
+        months=absorb["months"] if absorb else None,
+        ppm2=int(r.price_per_m2),
+        rival_median=int(rivals.price_per_m2.median()),
+        vs_rivals=round((r.price_per_m2 / rivals.price_per_m2.median() - 1) * 100, 1),
+        cheaper=cheaper, rank=cheaper + 1, pct=round(cheaper / n * 100),
+        rival_cut_share=round((rivals.price_cut_count.fillna(0) > 0).mean() * 100),
+        dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
+        rival_dom=int(rivals.days_on_market.median()) if rivals.days_on_market.notna().any() else None,
+        undercut_to=int(rivals.price_per_m2.quantile(0.25)),
+        undercut_price=int(rivals.price_per_m2.quantile(0.25) * float(r.built_m2)))
+
+
 def listing_context(pk):
     """Everything the analyst needs about ONE listing, as grounded text.
 
@@ -834,6 +882,32 @@ def listing_context(pk):
                  f"sell ({t['city_tenanted']['dom']}d vs {t['city_vacant']['dom']}d). VACANT stock "
                  f"is dearer and faster. This property is "
                  f"{'TENANTED' if c['tenanted'] else 'VACANT'}.")
+    # who this listing actually loses to, and how fast its barri clears
+    comp = competition_set(pk)
+    if comp:
+        if comp["n_rivals"] < 5:
+            L.append(f"\nCOMPETITION: only {comp['n_rivals']} comparable rival(s) in {comp['barri']} "
+                     f"({comp['type']}, {comp['size_lo']}-{comp['size_hi']} m2). That is a THIN "
+                     f"market: say the sample is too small to rank against rather than quoting a "
+                     f"position in it."
+                     + (f" The barri carries {comp['months']} months of inventory."
+                        if comp["months"] else ""))
+        else:
+            L.append(
+                f"\nCOMPETITION (the shortlist a buyer actually sees: same barri, same type, "
+                f"floor area within 25%): {comp['n_rivals']} rivals in {comp['barri']}, "
+                f"{comp['type']}, {comp['size_lo']}-{comp['size_hi']} m2. This ask is EUR "
+                f"{comp['ppm2']:,}/m2 against a rival median of EUR {comp['rival_median']:,}/m2 "
+                f"({comp['vs_rivals']:+.1f}%), which ranks it {comp['rank']} of "
+                f"{comp['n_rivals']+1}, dearer than {comp['pct']}% of the shortlist. "
+                + (f"It has been listed {comp['dom']} days against a rival median of "
+                   f"{comp['rival_dom']} days. " if comp["dom"] and comp["rival_dom"] else "")
+                + f"{comp['rival_cut_share']}% of those rivals have already cut. To enter the "
+                  f"cheapest quarter of the shortlist the ask would be about EUR "
+                  f"{comp['undercut_price']:,} (EUR {comp['undercut_to']:,}/m2)."
+                + (f" The barri clears its stock in {comp['months']} months at the current "
+                   f"transaction rate (5-6 is balanced)." if comp["months"] else ""))
+
     # what is coming at this postcode, from filings that legally precede a listing
     try:
         pcrow = next((r for r in intent_by_postcode() if r["postcode"] == c["postcode"]), None)
