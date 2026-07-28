@@ -793,6 +793,44 @@ def acm_charts(postcode="08002", min_n=3, top_streets=8):
                 n_here=len(here), n_types=len(by_type), n_streets=len(by_street))
 
 
+def similar_barris(codi_barri, k=5):
+    """Barris whose market behaves like this one, by embedding similarity.
+
+    re_barri_profile holds a written profile per barri and its 2048-dim Qwen3 embedding.
+    Be precise about what that means: those profiles are generated from transaction VOLUME
+    and MOMENTUM, so similarity is similarity of demand regime, not of character, price or
+    building stock. A barri that trades like Gracia is not necessarily a barri that looks
+    like it, and the label says regime rather than pretending otherwise.
+    """
+    try:
+        p = _t("re_barri_profile", ("codi_barri", "nom_barri", "nom_districte", "profile",
+                                    "regime", "delta_pct", "recent_12m", "vector"))
+    except Exception:
+        return []
+    import numpy as np
+    row = p[p.codi_barri == int(codi_barri)]
+    if not len(row):
+        return []
+    v = np.asarray(row.iloc[0].vector, dtype=float)
+    others = p[p.codi_barri != int(codi_barri)]
+    M = np.vstack([np.asarray(x, dtype=float) for x in others.vector])
+    sim = (M @ v) / (np.linalg.norm(M, axis=1) * np.linalg.norm(v) + 1e-12)
+    idx = np.argsort(-sim)[:k]
+    absorb = {r["codi_barri"]: r for r in absorption_by_barri()}
+    out = []
+    for i in idx:
+        r = others.iloc[int(i)]
+        a = absorb.get(int(r.codi_barri))
+        out.append(dict(codi_barri=int(r.codi_barri), barri=r.nom_barri,
+                        district=r.nom_districte, regime=r.regime,
+                        delta=round(float(r.delta_pct), 1) if pd.notna(r.delta_pct) else None,
+                        tx12m=int(r.recent_12m) if pd.notna(r.recent_12m) else None,
+                        similarity=round(float(sim[int(i)]), 3),
+                        months=a["months"] if a else None,
+                        ppm2=a["ppm2"] if a else None))
+    return out
+
+
 def affordability(min_listings=10):
     """Median asking price against median household income, per barri.
 
@@ -1006,6 +1044,23 @@ def listing_context(pk):
                   f"{comp['undercut_price']:,} (EUR {comp['undercut_to']:,}/m2)."
                 + (f" The barri clears its stock in {comp['months']} months at the current "
                    f"transaction rate (5-6 is balanced)." if comp["months"] else ""))
+
+    # where else trades like this, for an agent who knows one barri and not another
+    try:
+        me = _t("listings_fact", ("property_key", "codi_barri"))
+        mb = me[me.property_key == pk]
+        if len(mb) and pd.notna(mb.iloc[0].codi_barri):
+            sim = similar_barris(int(mb.iloc[0].codi_barri), k=4)
+            if sim:
+                L.append("\nMARKETS THAT TRADE LIKE THIS BARRI (embedding similarity over written "
+                         "market profiles; those profiles are built from transaction VOLUME and "
+                         "MOMENTUM, so this is similarity of demand REGIME, not of character, "
+                         "price or building stock — quote the numbers, not the resemblance): "
+                         + "; ".join(f"{r['barri']} (similarity {r['similarity']}, {r['tx12m']} "
+                                     f"transactions, {r['delta']:+.1f}%, {r['months']}mo inventory, "
+                                     f"EUR{r['ppm2']:,}/m2)" for r in sim if r["ppm2"]))
+    except Exception:
+        pass
 
     # what is coming at this postcode, from filings that legally precede a listing
     try:
