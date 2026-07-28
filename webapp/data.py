@@ -500,6 +500,23 @@ def property_detail(pk):
 
 # ---- ACM valuation at POSTCODE grain (per-zip; the client's ask) ----
 import re as _re
+def _intent_line():
+    """The forward-looking line every agent gets, so 'where is this heading' is answerable
+    from a legally required filing rather than from the model's imagination."""
+    try:
+        p = demand_pipeline()
+        top = intent_by_postcode()[:5]
+    except Exception:
+        return "Forward supply signal: unavailable."
+    return ("FORWARD SUPPLY SIGNAL (energy certificates, filed by law BEFORE any listing and "
+            f"stating sale or rent; data to {p['latest']}): last 90 days {p['sale90']:,} sale-intent "
+            f"({p['sale_delta']:+.1f}% vs prior 90d) and {p['rent90']:,} rent-intent filings, against "
+            f"{p['listed']:,} live listings = {p['ratio']} filings per listing citywide. Highest "
+            "intent-per-listing postcodes (supply forming faster than it has surfaced): "
+            + ", ".join(f"{r['postcode']} {r['ratio']}x" for r in top)
+            + ". The filing-to-listing lag is NOT measured, so never quote a lead time in days.")
+
+
 def chat_context(user_msg=""):
     """Grounded system prompt for the local LLM: live Barcelona RE facts + the model's shape."""
     kp = market_kpis()
@@ -516,6 +533,7 @@ def chat_context(user_msg=""):
         "Market KPIs: " + " | ".join(f"{k['label']} = {k['value']} ({k['delta']})" for k in kp),
         "Median asking EUR/m2 by district: " + ", ".join(f"{d} {v}" for d, v in ask),
         "Demand momentum (12m vs prior 12m) by district: " + ", ".join(f"{d} {v}%" for d, v in mom),
+        _intent_line(),
         "Geography: 1 city > 10 districts > 73 barris > 1068 sections; postcode is a weighted BRIDGE, not a level.",
         "ACM valuation is composed live at POSTCODE grain: median asking comps vs cadastral (bridged to "
         "barris), asking/cadastral ~6x is the Barcelona norm (signal_price_to_value).",
@@ -740,6 +758,22 @@ def listing_context(pk):
                  f"sell ({t['city_tenanted']['dom']}d vs {t['city_vacant']['dom']}d). VACANT stock "
                  f"is dearer and faster. This property is "
                  f"{'TENANTED' if c['tenanted'] else 'VACANT'}.")
+    # what is coming at this postcode, from filings that legally precede a listing
+    try:
+        pcrow = next((r for r in intent_by_postcode() if r["postcode"] == c["postcode"]), None)
+        if pcrow:
+            L.append(f"\nFORWARD SUPPLY AT {c['postcode']} (energy certificates, required by law "
+                     f"before a dwelling can be advertised and stating which of sale or rent): "
+                     f"{pcrow['sale_intent']} sale-intent and {pcrow['rent_intent']} rent-intent "
+                     f"filings in the last 12 months against {pcrow['listed']} listings on the market "
+                     f"= {pcrow['ratio']} per listing. Citywide that ratio is "
+                     f"{demand_pipeline()['ratio']}. Above it means more competing stock is forming "
+                     f"here than has surfaced, which matters to how hard this ask can hold; below it "
+                     f"means little new supply is coming. The filing-to-listing lag is NOT measured, "
+                     f"so do not state a lead time in days or weeks.")
+    except Exception:
+        pass
+
     L.append("\nNOT SOURCED for this property: achievable rent, yield, tenancy terms, and "
              "closing (as opposed to asking) price. Say so if asked rather than estimating.")
     return "\n".join(L)
@@ -759,7 +793,12 @@ MAP_METRICS = {
     "dom": ("Median days on market", "{:,.0f}d", "days_on_market", "median"),
     "cuts": ("Share with a price cut", "{:.0f}%", "price_cut_count", "cut_share"),
     "size": ("Median size", "{:,.0f} m²", "built_m2", "median"),
+    # forward-looking, postcode grain only: the certificates carry a postcode, not a barri,
+    # and inventing one by bridging would dress a filing in geography it never had
+    "intent_sale": ("Sale intent filed (12m)", "{:,.0f}", None, "intent_sale"),
+    "intent_ratio": ("Sale intent per live listing", "{:,.2f}", None, "intent_ratio"),
 }
+POSTCODE_ONLY = {"intent_sale", "intent_ratio"}
 MIN_CELL = 5                                   # below this a median is noise, not a signal
 
 
@@ -794,6 +833,7 @@ def map_barri(metric="ppm2", transaction="sale"):
 def map_postcode(metric="ppm2", transaction="sale"):
     """Postcode values as points: the median lat/lon of that postcode's OWN listings."""
     _label, _fmt, col, how = MAP_METRICS.get(metric, MAP_METRICS["ppm2"])
+    intent = {r["postcode"]: r for r in intent_by_postcode()} if how.startswith("intent") else {}
     lf = _scope(_t("listings_fact", ("postcode", "lat", "lon", "transaction_type",
                                      "property_type", "price_per_m2", "current_price",
                                      "days_on_market", "price_cut_count", "built_m2",
@@ -805,7 +845,13 @@ def map_postcode(metric="ppm2", transaction="sale"):
         located = g[g.lat.notna() & g.lon.notna()]
         if len(g) < MIN_CELL or not len(located):
             continue
-        v = _agg(g, how, col)
+        if how.startswith("intent"):
+            row = intent.get(pc)
+            if not row:
+                continue
+            v = float(row["sale_intent"] if how == "intent_sale" else row["ratio"])
+        else:
+            v = _agg(g, how, col)
         if v is None:
             continue
         out.append(dict(postcode=pc, value=round(v, 1), n=int(len(g)),
@@ -813,6 +859,114 @@ def map_postcode(metric="ppm2", transaction="sale"):
                         lat=round(float(located.lat.median()), 6),
                         lon=round(float(located.lon.median()), 6)))
     return sorted(out, key=lambda r: -r["value"])
+
+
+# ---- demand pipeline: past, present and forming ----
+# In Catalonia a dwelling cannot legally be advertised for sale or let without an energy
+# certificate, and cannot be transferred or let without a cedula d'habitabilitat. Both are
+# filed BEFORE the listing exists, and the energy certificate states WHY it was filed:
+# Compravenda / Compraventa (sale) or Lloguer / Alquiler (rent). So a filing is a dated,
+# legally required, self-declared statement of intent to transact, roughly a week fresh.
+#
+# That gives three tenses instead of one:
+#   past     notarial transactions, what actually completed
+#   present  what is on the market now, and what was filed in the last 90 days
+#   forming  intent filed that has NOT yet surfaced as a listing
+#
+# The lead time from certificate to listing is NOT measured here and is not asserted. What
+# is asserted is the ratio: intent filed per listing currently on the market.
+_SALE_MOTIU = ("compravenda", "compraventa")
+_RENT_MOTIU = ("lloguer", "alquiler")
+
+
+@functools.lru_cache(maxsize=8)
+def _energy_certs():
+    e = _t("bcn_real_estate_energy_certificate",
+           ("motiu_de_la_certificacio", "data_entrada", "codi_postal", "metres_cadastre"))
+    e = e[e.codi_postal.fillna("").astype(str).str.match(r"^08\d{3}$")].copy()
+    m = e.motiu_de_la_certificacio.fillna("").str.strip().str.lower()
+    e["intent"] = pd.Series("other", index=e.index)
+    e.loc[m.isin(_SALE_MOTIU), "intent"] = "sale"
+    e.loc[m.isin(_RENT_MOTIU), "intent"] = "rent"
+    e["month"] = e.data_entrada.astype(str).str.slice(0, 7)
+    e["day"] = pd.to_datetime(e.data_entrada.astype(str).str.slice(0, 10), errors="coerce")
+    return e[e.intent != "other"]
+
+
+def intent_monthly(months=24):
+    """Monthly declared intent to sell and to let. The newest month is partial."""
+    e = _energy_certs()
+    g = e.groupby(["month", "intent"]).size().unstack(fill_value=0)
+    g = g.sort_index().tail(months)
+    return dict(months=[str(m) for m in g.index],
+                sale=[int(v) for v in g.get("sale", pd.Series(0, index=g.index))],
+                rent=[int(v) for v in g.get("rent", pd.Series(0, index=g.index))],
+                latest=str(e.day.max())[:10] if e.day.notna().any() else None)
+
+
+def intent_yearly(since=2019):
+    """Declared sale and rent intent per year, for overlaying on realised transactions.
+    Both are counts of dwellings per year in the same city, so they share one axis."""
+    e = _energy_certs()
+    e = e.assign(year=e.month.str.slice(0, 4))
+    g = e[e.year >= str(since)].groupby(["year", "intent"]).size().unstack(fill_value=0).sort_index()
+    return dict(years=[str(y) for y in g.index],
+                sale=[int(v) for v in g.get("sale", pd.Series(0, index=g.index))],
+                rent=[int(v) for v in g.get("rent", pd.Series(0, index=g.index))])
+
+
+def intent_by_postcode(window_days=365, min_listings=5):
+    """Per postcode: intent filed in the window against what is actually on the market."""
+    e = _energy_certs()
+    cut = e.day.max() - pd.Timedelta(days=window_days)
+    win = e[e.day >= cut]
+    sale = win[win.intent == "sale"].groupby("codi_postal").size()
+    rent = win[win.intent == "rent"].groupby("codi_postal").size()
+
+    lf = _scope(_t("listings_fact", ("postcode", "transaction_type", "property_type",
+                                     "price_per_m2", "built_m2", "current_price")))
+    live = lf[lf.transaction_type == "sale"].groupby("postcode")
+    ppm2 = live.price_per_m2.median()
+    n_live = live.size()
+
+    rows = []
+    for pc in sorted(set(sale.index) | set(n_live.index)):
+        listed = int(n_live.get(pc, 0))
+        s, r = int(sale.get(pc, 0)), int(rent.get(pc, 0))
+        if listed < min_listings or not s:
+            continue
+        rows.append(dict(postcode=pc, sale_intent=s, rent_intent=r, listed=listed,
+                         ratio=round(s / listed, 2),
+                         ppm2=int(ppm2.get(pc)) if pd.notna(ppm2.get(pc)) else None))
+    return sorted(rows, key=lambda r: -r["ratio"])
+
+
+def demand_pipeline():
+    """Headline numbers for the three tenses, each labelled with what it actually is."""
+    e = _energy_certs()
+    latest = e.day.max()
+    d90 = e[e.day >= latest - pd.Timedelta(days=90)]
+    prev90 = e[(e.day >= latest - pd.Timedelta(days=180)) & (e.day < latest - pd.Timedelta(days=90))]
+
+    def n(df, kind):
+        return int((df.intent == kind).sum())
+
+    lf = _scope(_t("listings_fact", ("transaction_type", "property_type", "price_per_m2",
+                                     "built_m2", "days_on_market")))
+    listed = int((lf.transaction_type == "sale").sum())
+    bm = _t("re_barri_master", ("tx_recent_12m", "tx_prior_12m"))
+    tx_recent, tx_prior = int(bm.tx_recent_12m.sum()), int(bm.tx_prior_12m.sum())
+
+    sale90, prev_sale90 = n(d90, "sale"), n(prev90, "sale")
+    rent90 = n(d90, "rent")
+    delta = ((sale90 / prev_sale90 - 1) * 100) if prev_sale90 else 0.0
+    return dict(
+        latest=str(latest)[:10],
+        sale90=sale90, rent90=rent90, prev_sale90=prev_sale90, sale_delta=round(delta, 1),
+        listed=listed, tx_recent=tx_recent, tx_prior=tx_prior,
+        tx_delta=round((tx_recent / tx_prior - 1) * 100, 1) if tx_prior else 0.0,
+        ratio=round(sale90 / listed, 2) if listed else None,
+        median_dom=int(lf.days_on_market.median()) if lf.days_on_market.notna().any() else None)
 
 
 def map_properties(barri=None, postcode=None, transaction="sale", limit=300):

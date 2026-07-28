@@ -24,8 +24,13 @@
 
 <!-- residential transactions per year (fact_transaction) -->
 <div class="chartcard line-card">
-  <div class="charthead"><div class="ct">Residential transactions per year</div>
-    <div class="legend"><span class="lg"><i style="background:{{s1}}"></i>notarial · fact_transaction</span></div></div>
+  <div class="charthead"><div class="ct">Residential transactions per year
+      <span class="ctsub">— realised demand against forming supply</span></div>
+    <div class="legend">
+      <span class="lg"><i style="background:{{s1}}"></i>transactions · notarial</span>
+      <span class="lg"><i style="background:{{s3}}"></i>sale intent filed · energy certificates</span>
+      {% if line.trend %}<span class="lg"><i class="lgline"></i>{{line.trend.label}}</span>{% endif %}
+    </div></div>
   <svg class="line" viewBox="0 0 {{line.W}} {{line.H}}" preserveAspectRatio="xMidYMid meet"
        data-hits='{{ line.hits|tojson }}' data-top="{{line.plot_top}}" data-bot="{{line.plot_bot}}">
     {% for t in line.yticks %}
@@ -34,12 +39,20 @@
     {% endfor %}
     {% for t in line.xticks %}<text class="axis" x="{{t.x}}" y="{{line.H-8}}" text-anchor="middle">{{t.label}}</text>{% endfor %}
     <line class="cross" x1="0" x2="0" y1="0" y2="0"/>
+    {% if line.trend %}<polyline points="{{line.trend.pts}}" fill="none" stroke="{{s1}}"
+      stroke-width="2" stroke-dasharray="6 5" opacity=".45"/>{% endif %}
     {% for p in line.plines %}
       <polyline points="{{p.pts}}" fill="none" stroke="{{p.color}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
       <circle cx="{{p.end_x}}" cy="{{p.end_y}}" r="4" fill="{{p.color}}"/>
     {% endfor %}
   </svg>
   <div class="tip"></div>
+  <div class="note sm">Green is the leading series: in Catalonia an energy certificate must be filed
+    before a dwelling can be advertised, and it declares whether it is for sale or for rent. Both lines
+    count dwellings per year in the same city, so they share one axis. Last 90 days:
+    <b>{{ '{:,}'.format(pipeline.sale90) }}</b> sale-intent filings ({{ '%+.1f'|format(pipeline.sale_delta) }}%
+    against the prior 90 days) versus <b>{{ '{:,}'.format(pipeline.listed) }}</b> listings on the market.
+    The newest year is partial and is excluded from the fitted trend.</div>
 </div>
 
 <div class="twocol">

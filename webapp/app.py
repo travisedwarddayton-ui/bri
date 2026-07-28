@@ -16,6 +16,9 @@ app = Flask(__name__)
 
 # ---- chart colors (from the validated dataviz palette) ----
 S1, S2 = "#2a78d6", "#eb6834"      # categorical: asking / closing
+S3 = "#008300"                      # categorical slot 6, green: the forward-looking series.
+                                    # NOT the status green: status colours stay reserved for
+                                    # good/bad so they never read as "series 3".
 SEQ = "#2a78d6"                     # sequential single hue (magnitude)
 GOOD, BAD = "#0ca30c", "#d03b3b"    # status delta
 
@@ -269,11 +272,17 @@ def market():
     ask_rows = data.asking_by_district()                          # REAL: fact_listing €/m²
     ty, tc = data.tx_by_year()                                    # REAL: fact_transaction
     mom = data.momentum_by_district()                            # REAL: signal_demand_momentum
-    line = linechart({"Residential transactions":(S1,[float(c) for c in tc])}, ty, unit="")
+    # demand context on the SAME axis: both are counts of dwellings per year in the same
+    # city, 10k-26k, so no second scale is needed and none is invented
+    iy = data.intent_yearly()
+    align = dict(zip(iy["years"], iy["sale"]))
+    line = linechart({"Residential transactions":(S1,[float(c) for c in tc]),
+                      "Sale intent filed":(S3,[float(align.get(str(y), 0)) for y in ty])},
+                     ty, unit="", trend_of="Residential transactions", trend_skip_last=1)
     stock = barchart(ask_rows, pl=168)
     mombar = barchart([(d, v) for d, v in mom], pl=168, signed=True)
     return render_template("market.html", active="market", kpis=kpis, line=line,
-                           stock=stock, mombar=mombar,
+                           stock=stock, mombar=mombar, s3=S3, pipeline=data.demand_pipeline(),
                            seq=SEQ, good=GOOD, bad=BAD, s1=S1)
 
 @app.route("/img/<pid>/<int:idx>.jpg")
@@ -440,6 +449,11 @@ TOOLS = {
  "stock_by_type": "how the market splits by BUILDING TYPE — flats vs houses vs penthouses vs "
                   "studios: counts, median EUR/m2, median size, median days on market. Use this "
                   "for any 'apartments vs houses' question (bar)",
+ "demand_intent": "LEADING indicator of supply and demand: energy certificates filed per "
+                  "postcode, which by law precede any sale or rental listing and state which "
+                  "of the two they are for. Use for anything about where the market is HEADING, "
+                  "future supply, sell intent, rent intent, which zips are heating up or cooling, "
+                  "or demand by area (bar)",
  "valuation": "ACM valuation for a postcode; needs postcode like 08002",
  "overview": "headline market KPIs (no chart)",
  "none": "no data tool needed; answer from the market context",
@@ -496,8 +510,12 @@ def _run_tool(tool, postcode, question):
                 _bar_svg(barchart([(d, v) for d, v in rows], pl=176, signed=True), "Demand momentum by district", signed=True))
     if tool == "transactions_trend":
         ty, tc = data.tx_by_year()
-        line = linechart({"Transactions": (S1, [float(c) for c in tc])}, ty, unit="",
-                         trend_skip_last=1)          # newest year is year-to-date
+        iy = data.intent_yearly()
+        align = dict(zip(iy["years"], iy["sale"]))
+        intent = [float(align.get(str(y), 0)) for y in ty]
+        line = linechart({"Transactions": (S1, [float(c) for c in tc]),
+                          "Sale intent filed": (S3, intent)}, ty, unit="",
+                         trend_of="Transactions", trend_skip_last=1)   # newest year is YTD
         t = line.get("trend")
         # the newest year is year-to-date; without saying so the model reports it as a full year
         txt = (f"Residential transactions per year (note: {ty[-1]} is PARTIAL, year-to-date; the last "
@@ -507,7 +525,31 @@ def _run_tool(tool, postcode, question):
             txt += (f". Fitted TREND over the {t['n']} complete years: {t['slope']:+,.0f} per year "
                     f"({t['pct']:+.1f}%/yr), R2 {t['r2']:.2f} ({t['direction']}); the partial year is "
                     f"excluded from the fit.")
+        txt += (". The chart also carries SALE INTENT FILED per year (green), from energy "
+                "certificates that by law precede any listing: "
+                + ", ".join(f"{y}:{int(v):,}" for y, v in zip(ty, intent) if v)
+                + ". That series leads the market; transactions lag it.")
         return (txt, _line_svg(line, "Residential transactions per year"))
+    if tool == "demand_intent":
+        p = data.demand_pipeline()
+        rows = data.intent_by_postcode()
+        top = rows[:8]
+        txt = ("LEADING SUPPLY/DEMAND SIGNAL from energy certificates (Catalonia requires one "
+               f"BEFORE a dwelling can be advertised, and it states sale or rent). Data to {p['latest']}. "
+               f"Last 90 days: {p['sale90']:,} filed with SALE intent ({p['sale_delta']:+.1f}% vs the "
+               f"prior 90 days) and {p['rent90']:,} with RENT intent. Against {p['listed']:,} listings "
+               f"on the market now, that is {p['ratio']} sale-intent filings per live listing citywide. "
+               f"Realised demand for context: {p['tx_recent']:,} notarial transactions in the last 12 "
+               f"months ({p['tx_delta']:+.1f}% vs prior 12). "
+               "Postcodes where intent is forming FASTEST relative to what has actually surfaced: "
+               + "; ".join(f"{r['postcode']} ratio {r['ratio']} ({r['sale_intent']} filings vs "
+                           f"{r['listed']} listed, median EUR{r['ppm2']:,}/m2)" for r in top if r['ppm2'])
+               + ". A HIGH ratio means supply is forming faster than it has reached the portals, which "
+                 "is a buyer's early warning and a seller's reason to move first. A LOW ratio in an "
+                 "expensive postcode means little new supply is coming. Do NOT state a lead time in "
+                 "days or weeks: the filing-to-listing lag is not measured in this data.")
+        return (txt, _bar_svg(barchart([(f"{r['postcode']} ({r['listed']} listed)", r["ratio"])
+                                        for r in top], pl=176), "Sale-intent filings per live listing"))
     if tool == "stock_by_type":
         pc = postcode or (_re.search(r"\b(08\d{3})\b", question) or [None, None])[1]
         s = data.stock_by_type("sale", pc)
@@ -625,10 +667,15 @@ def chat_stream():
             yield sse("step", dict(k="chart", t="Chart drawn", d="rendered server-side as SVG"))
 
         ctx = ("\n\nDATA (from lakehouse tools):\n" + data_text) if data_text else ("\n\n" + data.chat_context(msg))
+        # The forward-looking signal rides along with EVERY answer, not only when the router
+        # happens to pick the demand tool. "Is this a good time to sell" routes to valuation,
+        # and without this the model had the price but no idea what supply was forming.
+        if data_text:
+            ctx += "\n\n" + data._intent_line()
         wire = [{"role": "system", "content": AGENT_SYSTEM + ctx}] + \
                [{"role": m["role"], "content": m["content"]} for m in conv["messages"][-6:]]
         yield sse("step", dict(k="llm", t="Grounding the answer on qwen3-30b",
-                              d="local vLLM on the RTX 4090, streaming"))
+                              d="local vLLM on the RTX 4090, streaming · forward supply signal attached"))
 
         t2, acc = time.monotonic(), []
         try:
