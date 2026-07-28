@@ -1,0 +1,26 @@
+# Decompiled third-party app artifacts. Deliberately NOT tracked: they are ~236MB of a
+# competitor's proprietary Android build (com.casafari.app) plus its decompiled output.
+# The reversing notes in INVENTORY.md record what was learned; the binaries stay local.
+apk/
+xapk/
+out/
+fork/
+*.apk
+*.xapk
+*.dex
+*.so
+
+# environments and build noise
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# runtime
+*.log
+logs/
+
+# licensed fonts: Söhne is a paid Klim Type Foundry licence, not ours to redistribute.
+# Drop the files into static/fonts/ locally; the CSS falls back to the system stack.
+static/fonts/
+webapp/static/fonts/

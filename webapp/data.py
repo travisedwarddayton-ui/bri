@@ -1,0 +1,871 @@
+"""
+Read-only access to the canonical Barcelona RE model in the Deathstar-Lakehouse
+(Bartholdi tenant). NEVER writes. Query re_catalog for the entity->table map.
+
+Layers:  0-source -> 1-fact -> 2-dimension -> 3-signal
+Sourcing/property read the DEDUPED fact (listings_fact, one row per property_key).
+ACM is composed live at POSTCODE grain (the client's "per zip"): comps at postcode,
+cadastral benchmarked via the re_postcode_barri bridge (floored per its gotcha) using
+the barri x year panel (re_fact_barri_signal), not the layer-mixed re_barri_master.
+"""
+import functools
+import hashlib
+import pathlib
+import re
+import time
+
+import lance
+import pandas as pd
+
+LH = "/mnt/projects/Deathstar-Lakehouse/lance/Bartholdi"
+
+@functools.lru_cache(maxsize=None)
+def _t(name, cols=None):
+    ds = lance.dataset(f"{LH}/{name}.lance")
+    return ds.to_table(columns=list(cols) if cols else None).to_pandas()
+
+_GRAD = ["linear-gradient(135deg,#2b5bd7,#7aa2f7)", "linear-gradient(135deg,#0e7c66,#4fd1c5)",
+         "linear-gradient(135deg,#8b3fbf,#e18bd6)", "linear-gradient(135deg,#d9822b,#f6c177)",
+         "linear-gradient(135deg,#2f7d4f,#8fd694)", "linear-gradient(135deg,#c2410c,#fb923c)"]
+
+# ---- photos ----
+# The crawler stores 256px JPEG thumbnails inline (agents/images.py), so photos come
+# out of the lakehouse, not off a portal CDN: no hotlinking, and the page still works
+# when the source listing is pulled. listings_fact.images is a build-time snapshot, so
+# a fact row with none can still resolve against the LIVE observation table, whose ids
+# are unprefixed ("188412165") where the fact prefixes the source ("fotocasa:188412165").
+_PK_RE = re.compile(r"^[0-9a-fA-F]{6,64}$")
+_OBS_IMG_TTL = 300
+_obs_img = {"at": 0.0, "ids": frozenset()}
+
+
+def _bare(source_listing_id):
+    return str(source_listing_id).split(":", 1)[-1]
+
+
+def _obs_image_ids():
+    """Bare source_listing_ids that currently hold a thumbnail, from the live crawl
+    (listing_observation) and from the URL backfill (listing_image). Refreshed,
+    because both are usually still being written while the app is being looked at."""
+    now = time.time()
+    if now - _obs_img["at"] > _OBS_IMG_TTL or not _obs_img["ids"]:
+        ob = lance.dataset(f"{LH}/listing_observation.lance").to_table(
+            columns=["source_listing_id", "image_count"]).to_pandas()
+        ids = set(ob.loc[ob.image_count > 0, "source_listing_id"].astype(str))
+        try:
+            bf = lance.dataset(f"{LH}/listing_image.lance").to_table(
+                columns=["source_listing_id"]).to_pandas()
+            ids |= set(bf.source_listing_id.astype(str))
+        except Exception:
+            pass                                       # backfill table not created yet
+        _obs_img["ids"] = frozenset(ids)
+        _obs_img["at"] = now
+    return _obs_img["ids"]
+
+
+def _photo_count(image_count, source_listing_ids):
+    n = int(image_count) if pd.notna(image_count) else 0
+    if n:
+        return n
+    ids = _obs_image_ids()
+    if any(_bare(x) in ids for x in (source_listing_ids if source_listing_ids is not None else [])):
+        return 1                                   # known to exist live; exact count on demand
+    return 0
+
+
+# The crawler keeps every original it fetched in the Fetcher's disk cache on the cold
+# tier, keyed by sha256 of the URL. The lakehouse only holds 256px thumbnails, so the
+# lightbox reads the original off that cache: full resolution, no second fetch, and
+# still nothing hotlinked from the portal.
+_IMG_CACHE = pathlib.Path("/mnt/coldtier/barcelona-re/cache")
+_CACHE_DIRS = ("fotocasa", "pisos", "habitaclia")
+_MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG", "image/png"),
+          (b"GIF8", "image/gif"), (b"RIFF", "image/webp"))
+
+
+def _mime(raw):
+    for sig, m in _MAGIC:
+        if raw.startswith(sig):
+            return "image/webp" if (m == "image/webp" and raw[8:12] == b"WEBP") else m
+    return "application/octet-stream"
+
+
+def _image_url(sids, idx):
+    """The portal URL behind photo `idx`, from the backfill table or the observation."""
+    where = " OR ".join(f"source_listing_id = '{s}'" for s in sids)
+    try:
+        b = lance.dataset(f"{LH}/listing_image.lance").to_table(
+            columns=["image_url"], filter=f"({where}) AND image_idx = {int(idx)}")
+        if b.num_rows:
+            return b.to_pylist()[0]["image_url"]
+    except Exception:
+        pass
+    obs = lance.dataset(f"{LH}/listing_observation.lance").to_table(
+        columns=["image_urls"], filter=where).to_pylist()
+    for r in obs:
+        urls = r.get("image_urls") or []
+        if idx < len(urls):
+            return urls[idx]
+    return None
+
+
+def listing_photo_full(pk, idx=0):
+    """(bytes, mimetype) of the ORIGINAL photo for the lightbox, thumbnail as fallback."""
+    if not _PK_RE.match(pk or "") or idx < 0 or idx > 15:
+        return None, None
+    t = lance.dataset(f"{LH}/listings_fact.lance").to_table(
+        columns=["source_listing_ids"], filter=f"property_key = '{pk}'")
+    sids = [_bare(x) for x in (t.to_pylist()[0]["source_listing_ids"] or [])] if t.num_rows else []
+    url = _image_url(sids, idx) if sids else None
+    if url:
+        name = f"img_{hashlib.sha256(url.encode()).hexdigest()[:24]}.bin"
+        for d in _CACHE_DIRS:
+            p = _IMG_CACHE / d / name
+            if p.exists():
+                raw = p.read_bytes()
+                return raw, _mime(raw)
+    thumb = listing_photo(pk, idx)                     # original not cached, thumb still is
+    return (thumb, "image/jpeg") if thumb else (None, None)
+
+
+def _photo_count_exact(image_count, source_listing_ids):
+    """Detail-page count: how many photos can actually be served, not just 'any'.
+    Worth the extra scan on one property; the 24-card grid uses _photo_count."""
+    n = int(image_count) if pd.notna(image_count) else 0
+    if n:
+        return n
+    sids = [_bare(x) for x in (source_listing_ids if source_listing_ids is not None else [])]
+    if not sids:
+        return 0
+    where = " OR ".join(f"source_listing_id = '{s}'" for s in sids)
+    obs = lance.dataset(f"{LH}/listing_observation.lance").to_table(
+        columns=["images"], filter=where).to_pylist()
+    n = max((len(r["images"] or []) for r in obs), default=0)
+    if n:
+        return n
+    try:
+        bf = lance.dataset(f"{LH}/listing_image.lance").to_table(
+            columns=["image_idx"], filter=where)
+    except Exception:
+        return 0
+    return bf.num_rows
+
+
+def listing_photo(pk, idx=0):
+    """JPEG thumbnail bytes for a property, or None. Fact snapshot first, live crawl second."""
+    if not _PK_RE.match(pk or "") or idx < 0 or idx > 15:
+        return None
+    t = lance.dataset(f"{LH}/listings_fact.lance").to_table(
+        columns=["images", "source_listing_ids"], filter=f"property_key = '{pk}'")
+    if not t.num_rows:
+        return None
+    row = t.to_pylist()[0]
+    imgs = row.get("images") or []
+    if idx < len(imgs):
+        return bytes(imgs[idx])
+    obs = lance.dataset(f"{LH}/listing_observation.lance")
+    sids = [_bare(x) for x in (row.get("source_listing_ids") or [])]
+    for sid in sids:
+        o = obs.to_table(columns=["images"], filter=f"source_listing_id = '{sid}'")
+        for r in o.to_pylist():
+            blobs = r.get("images") or []
+            if idx < len(blobs):
+                return bytes(blobs[idx])
+    try:                                               # URL backfill (etl/backfill_images.py)
+        bf = lance.dataset(f"{LH}/listing_image.lance")
+    except Exception:
+        return None
+    for sid in sids:
+        b = bf.to_table(columns=["thumbnail"],
+                        filter=f"source_listing_id = '{sid}' AND image_idx = {int(idx)}")
+        if b.num_rows:
+            return bytes(b.to_pylist()[0]["thumbnail"])
+    return None
+
+# ---- catalog / provenance ----
+def catalog(): return _t("re_catalog")
+def gaps():
+    c = catalog()
+    return [dict(entity=r.entity, layer=r.layer, answers=r.answers)
+            for _, r in c[c.status == "gap"].sort_values("layer").iterrows()]
+def source_count(): return len(_t("re_dim_source"))
+
+# ---- geography ----
+@functools.lru_cache(maxsize=1)
+def districts():
+    g = _t("re_dim_geography", ("level", "codi_districte", "name"))
+    d = g[g.level == "district"][["codi_districte", "name"]].dropna()
+    return {int(c): n for c, n in zip(d["codi_districte"], d["name"])}
+
+@functools.lru_cache(maxsize=1)
+def _panel_cadastral():
+    # latest non-null cadastral EUR/m2 per barri from the year panel (layer-correct;
+    # identical to re_barri_master but vintage-stamped). {codi_barri: (eur_m2, year)}
+    pan = _t("re_fact_barri_signal", ("codi_barri", "year", "cadastral_eur_m2"))
+    pan = pan.dropna(subset=["cadastral_eur_m2"]).sort_values("year")
+    latest = pan.groupby("codi_barri").tail(1)
+    return {int(r.codi_barri): (float(r.cadastral_eur_m2), int(r.year)) for _, r in latest.iterrows()}
+
+def _postcode_barris(pc, floor=0.05):
+    # re_postcode_barri gotcha: many-to-many; apply a share floor to drop GPS-scatter tails
+    xw = _t("re_postcode_barri", ("postcode", "codi_barri", "nom_barri", "share_of_postcode"))
+    return xw[(xw.postcode == pc) & (xw.share_of_postcode >= floor)].sort_values(
+        "share_of_postcode", ascending=False)
+
+# ---- Market Trends ----
+def market_kpis():
+    lf = _t("listings_fact", ("price_per_m2", "days_on_market", "price_cut_count"))
+    valid = lf[(lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000)]
+    bm = _t("re_barri_master", ("tx_recent_12m", "tx_prior_12m"))
+    tr, tp = int(bm.tx_recent_12m.sum()), int(bm.tx_prior_12m.sum())
+    delta = (tr / tp - 1) * 100 if tp else 0
+    reduced = (lf.price_cut_count.fillna(0) > 0).mean() * 100
+    return [
+        dict(label="Median asking / m²", value=f"€{valid.price_per_m2.median():,.0f}", delta="fact_listing", tone="neutral"),
+        dict(label="Median days on market", value=f"{lf.days_on_market.median():.0f}", delta="fact_listing", tone="neutral"),
+        dict(label="Active listings", value=f"{len(lf):,}", delta="deduped across portals", tone="neutral"),
+        dict(label="Listings price-reduced", value=f"{reduced:.0f}%", delta="fact_listing", tone="bad"),
+        dict(label="Transactions (12m)", value=f"{tr:,}", delta="fact_transaction", tone="neutral"),
+        dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="signal_demand_momentum", tone="good" if delta >= 0 else "bad"),
+    ]
+
+def asking_by_district():
+    lf = _t("listings_fact", ("codi_districte", "price_per_m2"))
+    dd = districts()
+    lf = lf[(lf.codi_districte.isin(dd)) & (lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000)]
+    g = lf.groupby("codi_districte").price_per_m2.median()
+    return sorted([(dd[int(k)], int(v)) for k, v in g.items()], key=lambda r: -r[1])
+
+def tx_by_year():
+    tr = _t("re_transactions", ("any", "nombre", "suppressed"))
+    g = tr[tr.suppressed == False].groupby("any").nombre.sum().dropna()
+    g = g[g.index >= 2019]
+    return [str(int(y)) for y in g.index], [int(v) for v in g.values]
+
+def momentum_by_district():
+    bm = _t("re_barri_master", ("nom_districte", "tx_recent_12m", "tx_prior_12m"))
+    g = bm.groupby("nom_districte").agg(r=("tx_recent_12m", "sum"), p=("tx_prior_12m", "sum"))
+    return sorted([(d, round((row.r / row.p - 1) * 100, 1)) for d, row in g.iterrows() if row.p],
+                  key=lambda r: r[1])
+
+# ---- Sourcing (DEDUPED: one row per property_key) ----
+def listings(op="", q="", limit=24):
+    cols = ("property_key", "n_sources", "transaction_type", "property_type", "nom_barri",
+            "district", "postcode", "current_price", "price_per_m2", "built_m2", "rooms",
+            "baths", "days_on_market", "is_rented_with_tenants", "is_auctioned", "price_cut_count",
+            "image_count", "source_listing_ids", "street")
+    lf = _t("listings_fact", cols)
+    lf = lf[(lf.price_per_m2 > 1000) & (lf.price_per_m2 < 25000) & (lf.built_m2 > 15)]
+    if op:
+        lf = lf[lf.transaction_type == op]
+    if q:
+        # The dashboard folds the query exactly like the typeahead does, otherwise a
+        # suggestion promising "54 listings" lands on an empty grid. Street is included
+        # for the same reason.
+        qt = _tokens(q)
+        pc = next((t for t in qt if t.isdigit() and len(t) == 5), None)
+        num = next((t for t in qt if t.isdigit() and len(t) < 5), None)
+        words = [t for t in qt if not t.isdigit()]
+        if pc:
+            lf = lf[lf.postcode.fillna("") == pc]
+        if words:
+            hay = (lf.street.fillna("") + " " + lf.nom_barri.fillna("") + " " +
+                   lf.district.fillna("")).map(_fold)
+            for w in words:
+                lf = lf[hay.loc[lf.index].str.contains(rf"\b{re.escape(w)}", regex=True)]
+        if num is not None and "street_number" in lf.columns:
+            # a house number is a REFINEMENT, not a wall: portals publish it on a small
+            # slice of stock, so when nothing carries it the street result still stands
+            exact = lf[lf.street_number.fillna("").astype(str).str.strip() == num]
+            if len(exact):
+                lf = exact
+    matched = len(lf)                              # what the FILTER found, not the page size
+    lf = lf.sort_values("current_price", ascending=False).head(limit).reset_index(drop=True)
+    numc = ["current_price", "price_per_m2", "built_m2", "rooms", "baths", "days_on_market", "n_sources", "price_cut_count"]
+    lf[numc] = lf[numc].fillna(0)
+    lf[["is_rented_with_tenants", "is_auctioned"]] = lf[["is_rented_with_tenants", "is_auctioned"]].fillna(False)
+    out = []
+    for i, r in lf.iterrows():
+        out.append(dict(id=r.property_key, operation=r.transaction_type or "sale",
+            property_type=(r.property_type or "Property").title(), price=int(r.current_price),
+            price_per_sq_m=int(r.price_per_m2), surface=int(r.built_m2), bedrooms=int(r.rooms),
+            bathrooms=int(r.baths), address=(r.nom_barri or r.district or "Barcelona"),
+            city=(r.district or "Barcelona"), postcode=(r.postcode or ""),
+            n_sources=int(r.n_sources) or 1, is_rented=bool(r.is_rented_with_tenants),
+            is_bank=bool(r.is_auctioned), price_reduced=int(r.price_cut_count) > 0,
+            dom=int(r.days_on_market), photo=_GRAD[i % len(_GRAD)],
+            n_photos=_photo_count(r.image_count, r.source_listing_ids)))
+    return out, matched
+
+def listing_count(): return len(_t("listings_fact", ("property_key",)))
+
+
+# ---- typeahead over the live model (street / barri / district / postcode / reference) ----
+_SUGGEST_TTL = 600
+_sugg = {"at": 0.0, "rows": []}
+
+
+def _suggest_index():
+    """One flat, ranked vocabulary of everything a user can type in the search box.
+    Rebuilt on a timer because the crawler keeps adding streets while the app is open."""
+    now = time.time()
+    if now - _sugg["at"] > _SUGGEST_TTL or not _sugg["rows"]:
+        lf = _t("listings_fact", ("property_key", "street", "nom_barri", "district", "postcode",
+                                  "price_per_m2", "source_listing_ids"))
+        rows = []
+        for kind, col in (("street", "street"), ("barri", "nom_barri"), ("district", "district"),
+                          ("postcode", "postcode")):
+            s = lf[lf[col].fillna("").astype(str).str.strip() != ""]
+            g = s.groupby(s[col].astype(str).str.strip())
+            for name, grp in g:
+                if kind == "postcode" and not re.match(r"^08\d{3}$", name):
+                    continue
+                ppm2 = grp.price_per_m2.median()
+                rows.append(dict(kind=kind, value=name,
+                                 label=name.title() if kind != "postcode" else name,
+                                 n=int(len(grp)),
+                                 ppm2=int(ppm2) if pd.notna(ppm2) else None))
+        rows.sort(key=lambda r: -r["n"])
+        _sugg["rows"] = rows
+        _sugg["at"] = now
+    return _sugg["rows"]
+
+
+_REF_RE = re.compile(r"^[0-9]{6,12}$")
+
+# People type addresses the way they are written on the street, not the way the portals
+# store them. The fact table holds "balmes" and "provenca"; a user types "Carrer de Balmes"
+# or "Provença". Both sides are therefore folded to the same shape before matching:
+# accents removed, street-type words and articles dropped, then matched token by token.
+_STREET_WORDS = {
+    # full forms and the abbreviations people actually type on a keyboard
+    "carrer", "carre", "calle", "c", "cl", "cr", "carretera", "ctra",
+    "avinguda", "avenida", "avda", "av", "avgda", "avd",
+    "passeig", "paseo", "pg", "psg", "pss", "passatge", "pge", "ptge",
+    "rambla", "ramblas", "rbla", "rmbla", "ronda", "rda",
+    "placa", "plaza", "pl", "plc", "plz", "via", "gv",
+    "travessera", "travesera", "trav", "tra", "baixada", "bxda",
+    "gran", "de", "del", "dels", "d", "la", "el", "les", "los", "las", "i", "y",
+}
+# the street parser sometimes swallows listing copy ("Piso en Carrer de Balmes, ideal como
+# inversion"); these words are dropped so the real street still matches and ranks
+_COPY_WORDS = {"piso", "pis", "apartamento", "apartament", "atico", "casa", "venta",
+               "alquiler", "lloguer", "en", "junto", "ideal", "como", "inversion",
+               "con", "para", "zona", "barrio", "barri"}
+_ACCENTS = str.maketrans("àáâãäçèéêëìíîïñòóôõöùúûü", "aaaaaceeeeiiiinooooouuuu")
+
+
+def _fold(s):
+    return re.sub(r"[^a-z0-9\s]", " ", str(s or "").lower().translate(_ACCENTS))
+
+
+def _tokens(s, keep_numbers=True):
+    out = []
+    for t in _fold(s).split():
+        if t in _STREET_WORDS or t in _COPY_WORDS:
+            continue
+        if not keep_numbers and t.isdigit():
+            continue
+        out.append(t)
+    return out
+
+
+def suggest(q, limit=9):
+    """Ranked address matches. Exact beats prefix beats all-tokens-present, then by how
+    much stock sits behind it, so the canonical street outranks a copy-polluted variant."""
+    raw = (q or "").strip()
+    if not raw:
+        return []
+    qt = _tokens(raw)
+    if not qt:
+        # The whole query is a street-type word or abbreviation: "pg", "c/", "avda",
+        # "carrer de". Those say what KIND of street it is, never which one, and the fact
+        # table stores none of them, so there is nothing to filter on yet. Offer the
+        # busiest streets instead of an empty panel, and let the next letter narrow it.
+        return [dict(kind=r["kind"], value=r["value"], label=r["label"], rank=0, n=r["n"],
+                     sub=(f"{r['n']} listings" + (f" · median €{r['ppm2']:,}/m²" if r["ppm2"] else "")))
+                for r in _suggest_index() if r["kind"] == "street"][:limit]
+    number = next((t for t in qt if t.isdigit()), None)
+    qwords = [t for t in qt if not t.isdigit()] or qt
+    qjoin = " ".join(qwords)
+
+    out = []
+    for r in _suggest_index():
+        vt = _tokens(r["value"])
+        if not vt:
+            continue
+        vjoin = " ".join(vt)
+        if vjoin == qjoin:
+            rank = 0
+        elif vjoin.startswith(qjoin):
+            rank = 1
+        elif all(any(v.startswith(w) for v in vt) for w in qwords):
+            rank = 2                              # every word typed appears in the name
+        elif qjoin in vjoin:
+            rank = 3
+        else:
+            continue
+        sub = f"{r['n']} listing{'s' if r['n'] != 1 else ''}"
+        if r["ppm2"]:
+            sub += f" · median €{r['ppm2']:,}/m²"
+        label = r["label"]
+        value = r["value"]
+        if number and r["kind"] == "street":      # "balmes 45" keeps the number in the filter
+            label = f"{label} {number}"
+            value = f"{value} {number}"
+            sub = f"number {number} · {sub} on this street"
+        out.append(dict(kind=r["kind"], value=value, label=label, sub=sub,
+                        rank=rank, n=r["n"]))
+    out.sort(key=lambda r: (r["rank"], -r["n"]))
+    out = out[:limit]
+
+    # a bare number is a portal reference: resolve it straight to the property
+    if _REF_RE.match(q):
+        lf = _t("listings_fact", ("property_key", "source_listing_ids", "nom_barri", "current_price"))
+        for _, r in lf.iterrows():
+            ids = r.source_listing_ids if r.source_listing_ids is not None else []
+            if any(str(x).split(":", 1)[-1] == q for x in ids):
+                out.insert(0, dict(kind="reference", value=r.property_key,
+                                   label=f"Reference {q}",
+                                   sub=f"{r.nom_barri or 'Barcelona'} · €{int(r.current_price or 0):,}",
+                                   rank=0, n=1))
+                break
+    return out
+
+def property_detail(pk):
+    cols = ("property_key", "n_sources", "source_domains", "urls", "source_listing_ids",
+            "transaction_type", "property_type", "nom_barri", "district", "postcode",
+            "current_price", "first_price", "min_price", "max_price", "price_cut_count",
+            "price_per_m2", "built_m2", "rooms", "baths", "days_on_market", "energy_rating",
+            "is_rented_with_tenants", "is_auctioned", "image_count")
+    lf = _t("listings_fact", cols)
+    row = lf[lf.property_key == pk]
+    if not len(row):
+        return None
+    r = row.iloc[0]
+    def I(x, d=0): return int(x) if pd.notna(x) else d
+    def lst(x): return list(x) if x is not None and len(x) else []
+    doms, urls, refs = lst(r.source_domains), lst(r.urls), lst(r.source_listing_ids)
+    sources = [dict(domain=doms[j], url=(urls[j] if j < len(urls) else None),
+                    ref=(str(refs[j]) if j < len(refs) else "")) for j in range(len(doms))]
+    if not sources:
+        sources = [dict(domain="portal", url=None, ref="")]
+    return dict(id=pk, operation=r.transaction_type or "sale",
+        property_type=(r.property_type or "Property").title(), barri=(r.nom_barri or "Barcelona"),
+        district=(r.district or "Barcelona"), postcode=(r.postcode or ""),
+        price=I(r.current_price), ppm2=I(r.price_per_m2), surface=I(r.built_m2),
+        bedrooms=I(r.rooms), bathrooms=I(r.baths),
+        energy=(r.energy_rating if pd.notna(r.energy_rating) else None),
+        is_rented=bool(r.is_rented_with_tenants) if pd.notna(r.is_rented_with_tenants) else False,
+        is_auction=bool(r.is_auctioned) if pd.notna(r.is_auctioned) else False,
+        n_sources=I(r.n_sources, len(sources)), first_price=I(r.first_price) or None,
+        min_price=I(r.min_price) or None, max_price=I(r.max_price) or None,
+        price_cut_count=I(r.price_cut_count), dom=I(r.days_on_market),
+        sources=sources, photo=_GRAD[I(r.rooms) % len(_GRAD)],
+        n_photos=_photo_count_exact(r.image_count, r.source_listing_ids))
+
+# ---- ACM valuation at POSTCODE grain (per-zip; the client's ask) ----
+import re as _re
+def chat_context(user_msg=""):
+    """Grounded system prompt for the local LLM: live Barcelona RE facts + the model's shape."""
+    kp = market_kpis()
+    ask = asking_by_district()
+    mom = momentum_by_district()
+    g = gaps()
+    lines = [
+        "You are Barcelona AI, a real-estate market analyst for an investor buying and selling "
+        "individual residential properties (some with tenants, some small office) in Barcelona.",
+        "Answer ONLY from the live data below or from figures the user gives. If a number is not "
+        "here or would need a gap table, say so plainly. Be concise and quantitative. No markdown headers.",
+        "",
+        "LIVE DATA (Deathstar-Lakehouse, Bartholdi tenant; read-only):",
+        "Market KPIs: " + " | ".join(f"{k['label']} = {k['value']} ({k['delta']})" for k in kp),
+        "Median asking EUR/m2 by district: " + ", ".join(f"{d} {v}" for d, v in ask),
+        "Demand momentum (12m vs prior 12m) by district: " + ", ".join(f"{d} {v}%" for d, v in mom),
+        "Geography: 1 city > 10 districts > 73 barris > 1068 sections; postcode is a weighted BRIDGE, not a level.",
+        "ACM valuation is composed live at POSTCODE grain: median asking comps vs cadastral (bridged to "
+        "barris), asking/cadastral ~6x is the Barcelona norm (signal_price_to_value).",
+        "Named data GAPS (no source yet, so cannot answer): " + ", ".join(x["entity"] for x in g) + ".",
+    ]
+    m = _re.search(r"\b(08\d{3})\b", user_msg or "")
+    if m:
+        try:
+            v = acm_valuation(m.group(1))
+            lines += ["", f"VALUATION for postcode {v['postcode']} (subject {v['subject_m2']} m2): "
+                      f"estimate EUR {v['estimate']:,}, range {v['low']:,}-{v['high']:,}, "
+                      f"median EUR{v['median_ppm2']}/m2, N={v['n_comps']} comps, confidence {v['confidence']}, "
+                      f"asking/cadastral {v['ratio']}x."]
+        except Exception:
+            pass
+    return "\n".join(lines)
+
+def acm_postcodes(n=8):
+    lf = _t("listings_fact", ("postcode", "transaction_type", "price_per_m2"))
+    s = lf[(lf.transaction_type == "sale") & (lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000) &
+           (lf.postcode.fillna("").str.match(r"^08\d{3}$"))]
+    g = s.groupby("postcode").size().sort_values(ascending=False).head(n)
+    return [dict(postcode=p, n=int(v)) for p, v in g.items()]
+
+# The ACM page answers the brief literally. Alejandro's ask, in his words via Arnaud's
+# voice memo (2026-07-28) and confirmed in the Bartholdi Real Estate Case thread:
+# "evolution of pricing ... per zip code, per square meters, per type of buildings",
+# for "individual properties, so with tenants ... residential, or a bit of offices".
+# Yves added the street grain the same week ("#2 Alejandro Julia. Property prices by
+# street."). Each chart below is one of those clauses; nothing here is decorative.
+
+# His scope filter: residential, plus small office. Portal type vocabularies are messy
+# and multilingual, so they are folded to one readable label rather than shown raw.
+_TYPE_LABEL = {
+    "flat": "Flat", "apartment": "Flat", "piso": "Flat", "atico": "Penthouse",
+    "attic": "Penthouse", "ático": "Penthouse", "penthouse": "Penthouse",
+    "duplex": "Duplex", "dúplex": "Duplex", "loft": "Loft", "studio": "Studio",
+    "estudio": "Studio", "study": "Studio", "house": "House", "casa": "House",
+    "house_chalet": "House", "chalet": "House", "semidetachedhouse": "House",
+    "countryhouse": "House", "groundfloorwithgarden": "Ground floor",
+    "ground_floor": "Ground floor", "office": "Office", "oficina": "Office",
+}
+_OUT_OF_SCOPE = {"trastero", "garage", "parking", "land", "solar"}   # not what he buys
+
+
+def _scope(lf):
+    """Residential + small office only, priced sanely, real floor area."""
+    t = lf.property_type.fillna("").str.lower()
+    return lf[(~t.isin(_OUT_OF_SCOPE)) & (lf.price_per_m2 > 1000) &
+              (lf.price_per_m2 < 20000) & (lf.built_m2 > 20)]
+
+
+def _type_label(v):
+    s = str(v or "").strip().lower()
+    return _TYPE_LABEL.get(s, s.replace("_", " ").title() or "Other")
+
+
+def acm_charts(postcode="08002", min_n=3, top_streets=8):
+    """The four requirement clauses as chart-ready series, all at postcode grain."""
+    cols = ("postcode", "transaction_type", "property_type", "price_per_m2", "built_m2",
+            "current_price", "days_on_market", "street", "is_rented_with_tenants",
+            "price_cut_count", "codi_barri")
+    lf = _scope(_t("listings_fact", cols))
+    sale = lf[lf.transaction_type == "sale"]
+    here = sale[sale.postcode == postcode]
+
+    # ---- per type of buildings ----
+    ty = here.assign(lbl=here.property_type.map(_type_label)).groupby("lbl").price_per_m2
+    by_type = sorted([(f"{k} ({int(v.count())})", int(v.median()))
+                      for k, v in ty if v.count() >= min_n], key=lambda r: -r[1])
+
+    # ---- per street (Yves' clause) ----
+    st = here[here.street.fillna("").str.strip() != ""]
+    stg = st.assign(s=st.street.str.strip().str.title()).groupby("s").price_per_m2
+    by_street = sorted([(f"{k} ({int(v.count())})", int(v.median()))
+                        for k, v in stg if v.count() >= 2], key=lambda r: -r[1])[:top_streets]
+
+    # ---- per square metre: where this postcode's asks actually sit ----
+    vals = sorted(here.price_per_m2.tolist())
+    dist = dict(values=vals,
+                median=int(pd.Series(vals).median()) if vals else 0,
+                p25=int(pd.Series(vals).quantile(.25)) if vals else 0,
+                p75=int(pd.Series(vals).quantile(.75)) if vals else 0)
+
+    # ---- with tenants: the scope he actually buys in ----
+    def seg(df, flag):
+        s = df[df.is_rented_with_tenants == flag]
+        if not len(s):
+            return None
+        return dict(n=int(len(s)), ppm2=int(s.price_per_m2.median()),
+                    dom=int(s.days_on_market.median()) if s.days_on_market.notna().any() else None)
+    tenancy = dict(city_tenanted=seg(sale, True), city_vacant=seg(sale, False),
+                   here_tenanted=seg(here, True), here_vacant=seg(here, False))
+    if tenancy["city_tenanted"] and tenancy["city_vacant"]:
+        a, b = tenancy["city_tenanted"]["ppm2"], tenancy["city_vacant"]["ppm2"]
+        tenancy["discount_pct"] = round((a / b - 1) * 100, 1)
+        tenancy["dom_gap"] = (tenancy["city_tenanted"]["dom"] or 0) - (tenancy["city_vacant"]["dom"] or 0)
+
+    # ---- evolution: transactions per year, bridged postcode -> barri by point share ----
+    # Asking prices have no time depth yet (one crawl window), and the cadastral panel is
+    # frozen by law (~1% in 8 years), so neither is an honest trajectory. Realised notarial
+    # volume is, and it is the demand signal the brief asks to see move.
+    # The panel suppresses small cells, and the upstream write turned those suppressed
+    # cells into 0 rather than null: el Barri Gotic reads 0 residential transactions for
+    # 2021, 2024 and 2025, which is not credible for the centre of Barcelona. So a 0 here
+    # means UNREPORTED, not none. Two consequences, both handled rather than plotted:
+    #   - a postcode series is only used when the barris carrying it actually reported;
+    #   - the city series is shown per REPORTING barri, because the count of reporting
+    #     barris swings 20..58 of 73 by year and a raw total would read as a market crash
+    #     in 2023 when it is really a reporting artefact.
+    share = _postcode_barris(postcode)
+    w = {int(r.codi_barri): float(r.share_of_postcode) for _, r in share.iterrows()}
+    tot = sum(w.values()) or 1.0
+    pan = _t("re_fact_barri_signal", ("codi_barri", "year", "tx_residencial"))
+    pan = pan.assign(tx=pan.tx_residencial.where(pan.tx_residencial > 0))   # 0 == unreported
+    local = pan[pan.codi_barri.isin(w)]
+    years, tx, cover = [], [], []
+    for y, g in local.groupby("year"):
+        got = g.dropna(subset=["tx"])
+        covered = sum(w.get(int(r.codi_barri), 0) for _, r in got.iterrows()) / tot
+        if covered < 0.5:
+            continue
+        years.append(int(y))
+        tx.append(round(sum(float(r.tx) * w.get(int(r.codi_barri), 0) / tot
+                            for _, r in got.iterrows()) / covered))
+        cover.append(len(got))
+    evo_scope = f"postcode {postcode}"
+    evo_unit = "transactions"
+    if len(years) < 4:                                 # too gappy to read as a trajectory
+        rep = pan.dropna(subset=["tx"]).groupby("year")
+        years = [int(y) for y in rep.groups]
+        tx = [round(float(g.tx.sum()) / len(g)) for _, g in rep]
+        cover = [len(g) for _, g in rep]
+        evo_scope = "Barcelona, per reporting barri"
+        evo_unit = "transactions per barri"
+    order = sorted(range(len(years)), key=lambda i: years[i])
+    years = [years[i] for i in order]; tx = [tx[i] for i in order]; cover = [cover[i] for i in order]
+    partial = years[-1] if years else None            # current year is year-to-date, not a full year
+
+    cut = here.price_cut_count.fillna(0)
+    return dict(by_type=by_type, by_street=by_street, dist=dist, tenancy=tenancy,
+                evo_years=[str(y) for y in years], evo_tx=tx, evo_partial=str(partial),
+                evo_scope=evo_scope, evo_unit=evo_unit, evo_reporting=cover,
+                cut_share=round((cut > 0).mean() * 100) if len(cut) else 0,
+                city_cut_share=round((sale.price_cut_count.fillna(0) > 0).mean() * 100),
+                n_here=len(here), n_types=len(by_type), n_streets=len(by_street))
+
+
+def listing_context(pk):
+    """Everything the analyst needs about ONE listing, as grounded text.
+
+    Deliberately every number the property page draws, plus its postcode valuation and the
+    tenanted-stock benchmark, so the answer to 'is this priced fairly' is arithmetic the
+    reader can check against the charts above it rather than an opinion.
+    """
+    p = property_detail(pk)
+    c = property_charts(pk)
+    if not p or not c:
+        return None
+    L = [f"THE LISTING (property_key {pk}, one physical asset deduped across "
+         f"{p['n_sources']} portal listing(s)):",
+         f"- {p['property_type']} in {p['barri']}, {p['district']}, postcode {p['postcode']}",
+         f"- asking EUR {p['price']:,} for {p['surface']} m2 = EUR {p['ppm2']:,}/m2, "
+         f"{p['bedrooms']} bed / {p['bathrooms']} bath",
+         f"- {c['dom']} days on market (city median {c['city_dom']}d)" if c["dom"] else "- days on market unknown",
+         f"- energy rating {p['energy'] or 'not published'}",
+         f"- sold WITH TENANTS in place" if c["tenanted"] else "- vacant possession (no tenant recorded)"]
+    m = c["moves"]
+    if m["cuts"]:
+        L.append(f"- price cut {m['cuts']}x since {m['first_seen']}: EUR {m['first']:,} -> "
+                 f"EUR {m['current']:,} ({m['pct']:+.1f}%)")
+    else:
+        L.append(f"- no price change observed since first seen {m['first_seen']}; the crawl "
+                 f"re-runs daily so movement accrues from here")
+
+    L.append(f"\nITS MARKET (postcode {c['postcode']}, {c['n_here']} comparable listings). "
+             f"Every gap below is PRE-COMPUTED — quote these, do not divide anything yourself:")
+    own = float(p["ppm2"])
+    for label, v in c["bench"]:
+        if label == "This property":
+            L.append(f"- {label}: EUR {v:,}/m2")
+        else:
+            L.append(f"- {label}: EUR {v:,}/m2 — this ask is {(own / v - 1) * 100:+.0f}% against it "
+                     f"(to MATCH it the ask would fall {(v / own - 1) * 100:.0f}%)")
+    if c["pct_rank"] is not None:
+        L.append(f"- this ask sits above {c['pct_rank']}% of listings at this postcode")
+    if c["by_type"]:
+        L.append("- by building type: " + "; ".join(f"{k} EUR{v:,}/m2 (n={n})" for k, v, n in c["by_type"]))
+    if c["by_size"]:
+        L.append("- by size band (EUR/m2 falls as floor area rises, so the band holding this "
+                 "property is the like-for-like comparison): "
+                 + "; ".join(f"{k} EUR{v:,}/m2 (n={n})" + (" <- THIS PROPERTY" if mine else "")
+                             for k, v, n, mine in c["by_size"]))
+        mine_band = next(((k, v, n) for k, v, n, m in c["by_size"] if m), None)
+        if mine_band:
+            bk, band, bn = mine_band
+            L.append(f"- LIKE-FOR-LIKE gap: this property's size band is \"{bk}\" (NOT any other "
+                     f"band — it is {p['surface']} m2), median EUR {band:,}/m2 across {bn} listings. "
+                     f"Against that band this ask is {(own / band - 1) * 100:+.0f}%; matching it "
+                     f"means an ask of about EUR {int(band * p['surface']):,}, a "
+                     f"{(band / own - 1) * 100:.0f}% move from today. Name the band as \"{bk}\" "
+                     f"whenever you quote this figure.")
+
+    try:
+        v = acm_valuation(c["postcode"], p["surface"])
+        L.append(f"\nACM VALUATION at this postcode for {v['subject_m2']} m2: estimate EUR "
+                 f"{v['estimate']:,} (IQR EUR {v['low']:,}-{v['high']:,}), median EUR "
+                 f"{v['median_ppm2']:,}/m2, N={v['n_comps']} comps, confidence {v['confidence']} "
+                 f"(CoV {v['cov']}%). The ask of EUR {p['price']:,} is "
+                 f"{(p['price'] / v['estimate'] - 1) * 100:+.0f}% against that estimate.")
+    except Exception:
+        pass
+
+    t = acm_charts(c["postcode"])["tenancy"]
+    if t.get("discount_pct"):
+        # spelled out in one direction only: the model inverted this when it was phrased
+        # as a comparison, and told the reader vacant stock was the slower of the two
+        L.append(f"\nTENANTED BENCHMARK (citywide, direction matters — read it exactly as "
+                 f"written): TENANTED stock is the CHEAPER and SLOWER of the two. It asks EUR "
+                 f"{t['city_tenanted']['ppm2']:,}/m2 ({t['discount_pct']}% vs vacant at EUR "
+                 f"{t['city_vacant']['ppm2']:,}/m2) and takes {abs(t['dom_gap'])} days LONGER to "
+                 f"sell ({t['city_tenanted']['dom']}d vs {t['city_vacant']['dom']}d). VACANT stock "
+                 f"is dearer and faster. This property is "
+                 f"{'TENANTED' if c['tenanted'] else 'VACANT'}.")
+    L.append("\nNOT SOURCED for this property: achievable rent, yield, tenancy terms, and "
+             "closing (as opposed to asking) price. Say so if asked rather than estimating.")
+    return "\n".join(L)
+
+
+def stock_by_type(transaction="sale", postcode=None):
+    """Split of the market by building type: flats vs houses vs penthouses.
+
+    This is LISTED STOCK, not completed sales. The notarial source splits transactions
+    into residential and office only, so a sold-by-building-type figure is not sourced
+    and the caller must say so rather than let the reader assume these are sales.
+    """
+    lf = _scope(_t("listings_fact", ("transaction_type", "property_type", "price_per_m2",
+                                     "built_m2", "postcode", "days_on_market")))
+    lf = lf[lf.transaction_type == transaction]
+    if postcode:
+        lf = lf[lf.postcode == postcode]
+    g = lf.assign(lbl=lf.property_type.map(_type_label)).groupby("lbl")
+    rows = [(k, int(len(v)), int(v.price_per_m2.median()), int(v.built_m2.median()),
+             int(v.days_on_market.median()) if v.days_on_market.notna().any() else None)
+            for k, v in g if len(v) >= 3]
+    rows.sort(key=lambda r: -r[1])
+    return dict(rows=rows, total=int(len(lf)), transaction=transaction, postcode=postcode)
+
+
+def property_charts(pk):
+    """The brief's clauses answered for ONE property: how its ask compares by postcode,
+    by €/m², by building type, and how it has moved since it was first seen."""
+    cols = ("property_key", "postcode", "transaction_type", "property_type", "price_per_m2",
+            "built_m2", "current_price", "first_price", "min_price", "max_price",
+            "price_cut_count", "days_on_market", "nom_barri", "district", "street",
+            "is_rented_with_tenants", "first_seen_at", "last_seen_at")
+    lf = _scope(_t("listings_fact", cols))
+    row = lf[lf.property_key == pk]
+    if not len(row):
+        return None
+    r = row.iloc[0]
+    sale = lf[lf.transaction_type == (r.transaction_type or "sale")]
+    pc, ptype = r.postcode, r.property_type
+    subj = float(r.price_per_m2)
+
+    def med(df):
+        return int(df.price_per_m2.median()) if len(df) else None
+
+    here = sale[sale.postcode == pc]
+    same_type = here[here.property_type == ptype]
+    barri = sale[sale.nom_barri == r.nom_barri] if pd.notna(r.nom_barri) else here.iloc[0:0]
+
+    # 1. this ask against its own postcode, barri, district and the city
+    bench = [("This property", int(subj)),
+             (f"{pc} median ({len(here)})", med(here)),
+             (f"{_type_label(ptype)} at {pc} ({len(same_type)})", med(same_type)),
+             (f"{r.nom_barri or 'Barri'} ({len(barri)})", med(barri)),
+             (f"Barcelona ({len(sale)})", med(sale))]
+    bench = [(a, b) for a, b in bench if b]
+
+    # 2. €/m2 by building type IN THIS POSTCODE, with this property's type marked
+    ty = here.assign(lbl=here.property_type.map(_type_label)).groupby("lbl").price_per_m2
+    by_type = sorted([(k, int(v.median()), int(v.count())) for k, v in ty if v.count() >= 2],
+                     key=lambda x: -x[1])
+    mine = _type_label(ptype)
+
+    # 3. where this ask sits in the postcode's distribution
+    vals = sorted(here.price_per_m2.tolist())
+    pct_rank = round(sum(1 for v in vals if v <= subj) / len(vals) * 100) if vals else None
+
+    # 4. price movement for THIS listing: only real if the crawl has seen it more than once
+    fp = float(r.first_price) if pd.notna(r.first_price) else None
+    cp = float(r.current_price) if pd.notna(r.current_price) else None
+    moves = dict(first=int(fp) if fp else None, current=int(cp) if cp else None,
+                 low=int(r.min_price) if pd.notna(r.min_price) else None,
+                 high=int(r.max_price) if pd.notna(r.max_price) else None,
+                 cuts=int(r.price_cut_count) if pd.notna(r.price_cut_count) else 0,
+                 pct=round((cp / fp - 1) * 100, 1) if fp and cp and fp != cp else 0.0,
+                 first_seen=str(r.first_seen_at)[:10], last_seen=str(r.last_seen_at)[:10])
+
+    # 5. size band: €/m2 falls with floor area, so compare like with like
+    bands = [(0, 60, "<60 m²"), (60, 90, "60–90"), (90, 130, "90–130"),
+             (130, 200, "130–200"), (200, 10 ** 6, "200+ m²")]
+    by_size = []
+    for lo, hi, lbl in bands:
+        b = here[(here.built_m2 >= lo) & (here.built_m2 < hi)]
+        if len(b) >= 2:
+            by_size.append((lbl, int(b.price_per_m2.median()), int(len(b)),
+                            bool(lo <= float(r.built_m2) < hi)))
+
+    return dict(bench=bench, by_type=by_type, my_type=mine, by_size=by_size,
+                dist=dict(values=vals, median=med(here) or 0, subject=int(subj)),
+                pct_rank=pct_rank, moves=moves, n_here=len(here),
+                dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
+                city_dom=int(sale.days_on_market.median()) if sale.days_on_market.notna().any() else None,
+                tenanted=bool(r.is_rented_with_tenants) if pd.notna(r.is_rented_with_tenants) else False,
+                postcode=pc)
+
+
+def acm_valuation(postcode="08002", subject_m2=None):
+    cols = ("postcode", "transaction_type", "price_per_m2", "built_m2", "current_price",
+            "days_on_market", "n_sources", "nom_barri", "street", "street_number")
+    lf = _t("listings_fact", cols)
+    c = lf[(lf.postcode == postcode) & (lf.transaction_type == "sale") &
+           (lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000) & (lf.built_m2 > 20)].copy()
+    p = c.price_per_m2
+    n = len(c)
+    med, p25, p75 = float(p.median()), float(p.quantile(.25)), float(p.quantile(.75))
+    mean, std = float(p.mean()), float(p.std())
+    cov = std / mean * 100 if mean else 0
+    subj = int(subject_m2 or (round(float(c.built_m2.median())) if n else 90))
+
+    # cadastral benchmark via the floored postcode->barri bridge, panel vintage
+    s = _postcode_barris(postcode)
+    cadmap = _panel_cadastral()
+    tot = float(s.share_of_postcode.sum()) or 1.0
+    wcad, vyear, span = 0.0, None, []
+    for _, b in s.iterrows():
+        cv = cadmap.get(int(b.codi_barri))
+        if cv:
+            w = float(b.share_of_postcode) / tot
+            wcad += w * cv[0]; vyear = cv[1]
+            span.append(dict(barri=b.nom_barri, share=round(w * 100), cadastral=round(cv[0])))
+    ratio = med / wcad if wcad else None
+    est, low, high = subj * med, subj * p25, subj * p75
+
+    if n >= 30 and cov < 20:
+        band, why = "High", f"{n} comps (≥30) and €/m² dispersion (CoV) {cov:.0f}% is under the 20% High threshold"
+    elif n >= 10 and cov < 35:
+        band, why = "Medium", f"{n} comps but €/m² dispersion (CoV) {cov:.0f}% exceeds the 20% High threshold"
+    else:
+        band, why = "Low", f"only {n} comps and/or dispersion (CoV) {cov:.0f}% ≥35%"
+
+    def e(x): return f"€{x:,.0f}"
+    span_txt = ", ".join(f"{d['barri']} {d['share']}%" for d in span) or "n/a"
+    est_steps = [
+        f"Pull residential SALE comparables at postcode {postcode} (fact_listing, deduped across portals): N = {n}.",
+        f"Median asking price per m² = {e(med)}/m² (middle-50% {e(p25)}–{e(p75)}/m²).",
+        f"Estimated value = subject size × median €/m² = {subj} m² × {e(med)}/m² = {e(est)}.",
+        f"Confidence range from the comps' inter-quartile spread: {e(low)} – {e(high)}.",
+    ]
+    if wcad:
+        est_steps.append(f"Cadastral benchmark: postcode {postcode} bridges (re_postcode_barri, ≥5% share) to "
+                         f"{span_txt} → weighted cadastral {e(wcad)}/m² (panel yr {vyear}). "
+                         f"asking/cadastral = {ratio:.1f}× (signal_price_to_value; ~6× is the Barcelona norm).")
+    conf_steps = [
+        f"Comparable count N = {n} (postcode grain).",
+        f"Price-per-m² dispersion: CoV = std/mean = {std:.0f}/{mean:.0f} = {cov:.0f}%.",
+        f"Postcode does not nest into the geo tree — it bridges to barris by point-share ({span_txt}).",
+        f"Rule: N≥30 & CoV<20% → High; N≥10 & CoV<35% → Medium; else Low  →  {band}.",
+    ]
+    def _where(street, num):
+        st = street if (pd.notna(street) and str(street).strip()) else None
+        if st and pd.notna(num) and str(num).strip().isdigit():
+            return f"{st} {int(num)}"
+        return st or postcode
+    c2 = c.assign(diff=(c.built_m2 - subj).abs()).sort_values("diff").head(8)
+    comps = [dict(where=_where(r.street, r.street_number), m2=int(r.built_m2),
+                  price=int(r.current_price) if pd.notna(r.current_price) else 0,
+                  ppm2=int(r.price_per_m2), dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
+                  sources=int(r.n_sources) if pd.notna(r.n_sources) else 1) for _, r in c2.iterrows()]
+    return dict(postcode=postcode, subject_m2=subj, n_comps=n, median_ppm2=round(med),
+                p25_ppm2=round(p25), p75_ppm2=round(p75), cov=round(cov, 1),
+                estimate=round(est, -3), low=round(low, -3), high=round(high, -3),
+                cadastral_ppm2=round(wcad) if wcad else None, cadastral_year=vyear,
+                ratio=round(ratio, 1) if ratio else None, span=span,
+                confidence=band, confidence_why=why, est_steps=est_steps, conf_steps=conf_steps, comps=comps)

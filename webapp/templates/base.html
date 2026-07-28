@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BRI{% block title %}{% endblock %}</title>
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+{% if active %}
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="/sourcing"><img src="/static/img/logo.png" alt="BRI"></a>
+    <nav>
+      {% for key,label,ic in NAV %}
+      <a href="/{{key}}" class="{{ 'on' if active==key }}"><span class="ic">{{ic}}</span><span>{{label}}</span></a>
+      {% endfor %}
+    </nav>
+  </aside>
+  <div class="content">
+    <header class="header">
+      <form class="search" method="get" action="/sourcing" autocomplete="off" role="search">
+        <input id="sq" name="q" value="{{ request.args.get('q','') }}" role="combobox" aria-expanded="false"
+               aria-controls="sugg" aria-autocomplete="list"
+               placeholder="Search street, barri, district, postcode or reference">
+        <div class="suggest-panel" id="sugg" role="listbox" hidden></div>
+      </form>
+      <div class="spacer"></div>
+      <div class="acct"><span>demo@bri.local</span><span class="avatar">D</span></div>
+    </header>
+    <main class="main">{% block main %}{% endblock %}</main>
+  </div>
+</div>
+<script>
+// Header typeahead. Every row comes from /api/suggest, which reads listings_fact live —
+// no static gazetteer. Where a hit goes depends on the page you are on: on the ACM page a
+// postcode is the unit of analysis, everywhere else it is a stock filter.
+(function(){
+  var ACTIVE="{{ active }}", box=document.getElementById('sq'), panel=document.getElementById('sugg');
+  if(!box||!panel) return;
+  var items=[], sel=-1, timer=null, seq=0;
+  var ICON={street:'▤',barri:'◈',district:'◇',postcode:'⌗',reference:'#'};
+  function href(r){
+    if(r.kind==='reference') return '/property/'+r.value;
+    if(r.kind==='postcode') return ACTIVE==='valuation' ? '/valuation?pc='+encodeURIComponent(r.value)
+                                                       : '/sourcing?q='+encodeURIComponent(r.value);
+    return '/sourcing?q='+encodeURIComponent(r.value);
+  }
+  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function mark(label,q){
+    var i=label.toLowerCase().indexOf(q.toLowerCase());
+    if(i<0||!q) return esc(label);
+    return esc(label.slice(0,i))+'<b>'+esc(label.slice(i,i+q.length))+'</b>'+esc(label.slice(i+q.length));
+  }
+  function close(){ panel.hidden=true; box.setAttribute('aria-expanded','false'); sel=-1; }
+  function draw(q){
+    if(!items.length){ close(); return; }
+    panel.innerHTML=items.map(function(r,i){
+      return '<a class="sg'+(i===sel?' on':'')+'" role="option" href="'+href(r)+'">'+
+             '<span class="sgi">'+ICON[r.kind]+'</span>'+
+             '<span class="sgt"><b class="sgl">'+mark(r.label,q)+'</b><span class="sgs">'+esc(r.sub)+'</span></span>'+
+             '<span class="sgk">'+r.kind+'</span></a>';}).join('');
+    panel.hidden=false; box.setAttribute('aria-expanded','true');
+  }
+  function fetchSugg(){
+    var q=box.value.trim();
+    if(q.length<1){ items=[]; close(); return; }   // letter-by-letter from the first keystroke
+    var mine=++seq;
+    fetch('/api/suggest?q='+encodeURIComponent(q))
+      .then(function(r){return r.json();})
+      .then(function(d){ if(mine!==seq) return; items=d.results||[]; sel=-1; draw(q); })
+      .catch(function(){ items=[]; close(); });
+  }
+  box.addEventListener('input', function(){ clearTimeout(timer); timer=setTimeout(fetchSugg,120); });
+  box.addEventListener('focus', function(){ if(items.length) draw(box.value.trim()); });
+  box.addEventListener('keydown', function(e){
+    if(panel.hidden||!items.length) return;
+    if(e.key==='ArrowDown'){ e.preventDefault(); sel=(sel+1)%items.length; draw(box.value.trim()); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); sel=(sel-1+items.length)%items.length; draw(box.value.trim()); }
+    else if(e.key==='Enter'&&sel>=0){ e.preventDefault(); window.location=href(items[sel]); }
+    else if(e.key==='Escape'){ close(); }
+  });
+  document.addEventListener('click', function(e){ if(!e.target.closest('.search')) close(); });
+})();
+</script>
+</body>
+{% else %}
+<body class="auth">{% block auth %}{% endblock %}</body>
+{% endif %}
+</html>

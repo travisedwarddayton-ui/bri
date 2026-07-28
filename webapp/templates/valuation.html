@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block subtitle %}ACM valuation{% endblock %}
+{% block main %}
+<div class="pagehead">
+  <div><h1>ACM valuation</h1>
+    <div class="count">Comparative market analysis · postcode <b>{{v.postcode}}</b> · subject {{v.subject_m2}} m²
+      · {{ '{:,}'.format(v.n_comps) }} comparables</div></div>
+</div>
+
+<div class="chips" style="margin-bottom:10px">
+  {% for pc in postcodes %}
+  <a class="chip {{ 'on' if pc.postcode==v.postcode }}" href="/valuation?pc={{pc.postcode}}">{{pc.postcode}} ({{pc.n}})</a>
+  {% endfor %}
+</div>
+{% if v.span %}<div class="count" style="margin-bottom:18px">Bridges to
+  {% for s in v.span %}<b>{{s.barri}}</b> {{s.share}}%{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+
+<div class="kpis">
+  <div class="kpi"><span class="kl">Estimated value</span><b class="kvv">{{ money(v.estimate,'EUR') }}</b>
+    <span class="src">{{v.subject_m2}} m² × €{{ '{:,}'.format(v.median_ppm2) }}/m²</span></div>
+  <div class="kpi"><span class="kl">Range (IQR)</span><b class="kvv" style="font-size:19px">{{ money(v.low,'EUR') }} – {{ money(v.high,'EUR') }}</b>
+    <span class="src">middle 50% of comps</span></div>
+  <div class="kpi"><span class="kl">Confidence</span><b class="kvv">{{v.confidence}}</b>
+    <span class="src">N={{v.n_comps}} · CoV {{v.cov}}%</span></div>
+  {% if v.ratio %}<div class="kpi"><span class="kl">Asking / cadastral</span><b class="kvv">{{v.ratio}}×</b>
+    <span class="src">panel {{v.cadastral_year}}</span></div>{% endif %}
+  <div class="kpi"><span class="kl">Stock price-reduced</span><b class="kvv">{{ch.cut_share}}%</b>
+    <span class="src">city {{ch.city_cut_share}}% · observed cuts</span></div>
+</div>
+
+<!-- PER SQUARE METRE: where this postcode's asking prices actually sit -->
+<div class="chartcard">
+  <div class="charthead">
+    <div class="ct">Asking €/m² across the postcode <span class="ctsub">— per square metre</span></div>
+    <div class="legend"><span class="lg"><i style="background:{{seq}}"></i>middle 50% (used for the range)</span>
+      <span class="lg"><i class="lgline"></i>median €{{ '{:,}'.format(v.median_ppm2) }}/m²</span></div>
+  </div>
+  <svg class="hist" viewBox="0 0 {{dist.W}} {{dist.H}}" preserveAspectRatio="xMidYMid meet">
+    {% for t in dist.yticks %}
+      <line class="grid" x1="52" x2="{{dist.W-18}}" y1="{{t.y}}" y2="{{t.y}}"/>
+      <text class="axis" x="46" y="{{t.y+4}}" text-anchor="end">{{t.label}}</text>
+    {% endfor %}
+    {% if dist.band %}<rect class="band" x="{{dist.band.x}}" y="{{dist.pt}}" width="{{dist.band.w}}" height="{{dist.plot_bot-dist.pt}}"/>{% endif %}
+    {% for b in dist.bars %}
+      <rect x="{{b.x}}" y="{{b.y}}" width="{{b.w}}" height="{{b.h}}" rx="3"
+            fill="{{seq}}" fill-opacity="{{ '1' if b.inband else '0.42' }}">
+        <title>{{b.range}} · {{b.n}} listings</title></rect>
+    {% endfor %}
+    {% if dist.mid %}<line class="medline" x1="{{dist.mid}}" x2="{{dist.mid}}" y1="{{dist.pt}}" y2="{{dist.plot_bot}}"/>{% endif %}
+    <line class="axisline" x1="52" x2="{{dist.W-18}}" y1="{{dist.plot_bot}}" y2="{{dist.plot_bot}}"/>
+    {% for t in dist.xticks %}<text class="axis" x="{{t.x}}" y="{{dist.H-9}}" text-anchor="{{t.anchor}}">{{t.label}}</text>{% endfor %}
+  </svg>
+</div>
+
+<div class="twocol">
+  <!-- PER TYPE OF BUILDINGS -->
+  <div class="chartcard">
+    <div class="charthead"><div class="ct">Median €/m² by building type <span class="ctsub">— per type</span></div></div>
+    {% if types %}
+    <svg viewBox="0 0 {{types.W}} {{types.H}}" preserveAspectRatio="xMidYMid meet">
+      {% for r in types.rows %}
+      <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"><title>{{r.label}}: {{r.val}}/m²</title></rect>
+      <text class="barcat" x="{{types.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}}</text>
+      <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
+      {% endfor %}
+    </svg>
+    <div class="note sm">Residential plus small office only. Counts in brackets; types under 3 listings are held back.</div>
+    {% else %}<div class="note sm">Too few listings at {{v.postcode}} to break out by type.</div>{% endif %}
+  </div>
+
+  <!-- PER STREET -->
+  <div class="chartcard">
+    <div class="charthead"><div class="ct">Median €/m² by street <span class="ctsub">— per street</span></div></div>
+    {% if streets %}
+    <svg viewBox="0 0 {{streets.W}} {{streets.H}}" preserveAspectRatio="xMidYMid meet">
+      {% for r in streets.rows %}
+      <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"><title>{{r.label}}: {{r.val}}/m²</title></rect>
+      <text class="barcat" x="{{streets.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}}</text>
+      <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
+      {% endfor %}
+    </svg>
+    <div class="note sm">Streets with at least 2 listings, top {{streets.rows|length}} by €/m².</div>
+    {% else %}<div class="note sm">No street-level detail at {{v.postcode}} yet — portals publish the street on part of the stock only.</div>{% endif %}
+  </div>
+</div>
+
+<!-- WITH TENANTS: the scope he actually buys in -->
+{% if ten_ppm2 %}
+<div class="chartcard">
+  <div class="charthead">
+    <div class="ct">Tenanted stock vs vacant <span class="ctsub">— properties sold with tenants in place</span></div>
+    <div class="legend"><span class="lg">Barcelona, all sale listings</span></div>
+  </div>
+  <div class="cmprow">
+    <div class="cmp">
+      <div class="cmpt">Median asking €/m²</div>
+      <svg viewBox="0 0 {{ten_ppm2.W}} {{ten_ppm2.H}}" preserveAspectRatio="xMidYMid meet">
+        {% for b in ten_ppm2.bars %}
+        <rect x="{{b.x}}" y="{{b.y}}" width="{{b.w}}" height="{{b.h}}" rx="5"
+              fill="{{seq}}" fill-opacity="{{ '1' if b.emph else '0.35' }}"><title>{{b.label}}: {{b.val}} (N={{b.n}})</title></rect>
+        <text class="cmpv" x="{{b.cx}}" y="{{b.y-9}}" text-anchor="middle">{{b.val}}</text>
+        <text class="cmpl" x="{{b.cx}}" y="{{ten_ppm2.base+17}}" text-anchor="middle">{{b.label}}</text>
+        <text class="cmpn" x="{{b.cx}}" y="{{ten_ppm2.base+30}}" text-anchor="middle">N={{b.n}}</text>
+        {% endfor %}
+        <line class="axisline" x1="0" x2="{{ten_ppm2.W}}" y1="{{ten_ppm2.base}}" y2="{{ten_ppm2.base}}"/>
+      </svg>
+    </div>
+    {% if ten_dom %}
+    <div class="cmp">
+      <div class="cmpt">Median days on market</div>
+      <svg viewBox="0 0 {{ten_dom.W}} {{ten_dom.H}}" preserveAspectRatio="xMidYMid meet">
+        {% for b in ten_dom.bars %}
+        <rect x="{{b.x}}" y="{{b.y}}" width="{{b.w}}" height="{{b.h}}" rx="5"
+              fill="{{seq}}" fill-opacity="{{ '1' if b.emph else '0.35' }}"><title>{{b.label}}: {{b.val}} (N={{b.n}})</title></rect>
+        <text class="cmpv" x="{{b.cx}}" y="{{b.y-9}}" text-anchor="middle">{{b.val}}</text>
+        <text class="cmpl" x="{{b.cx}}" y="{{ten_dom.base+17}}" text-anchor="middle">{{b.label}}</text>
+        <text class="cmpn" x="{{b.cx}}" y="{{ten_dom.base+30}}" text-anchor="middle">N={{b.n}}</text>
+        {% endfor %}
+        <line class="axisline" x1="0" x2="{{ten_dom.W}}" y1="{{ten_dom.base}}" y2="{{ten_dom.base}}"/>
+      </svg>
+    </div>
+    {% endif %}
+    <div class="cmpread">
+      <div class="bignum">{{ch.tenancy.discount_pct}}%</div>
+      <div class="bigsub">asking-price gap on tenanted stock, citywide</div>
+      <p>Tenanted properties ask <b>€{{ '{:,}'.format(ch.tenancy.city_tenanted.ppm2) }}/m²</b> against
+        <b>€{{ '{:,}'.format(ch.tenancy.city_vacant.ppm2) }}/m²</b> vacant, and sit
+        <b>{{ch.tenancy.dom_gap}} days</b> longer on the market.
+        {% if ch.tenancy.here_tenanted %}At {{v.postcode}}: {{ch.tenancy.here_tenanted.n}} tenanted listings,
+        median €{{ '{:,}'.format(ch.tenancy.here_tenanted.ppm2) }}/m².{% endif %}</p>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- EVOLUTION -->
+{% if evo %}
+<div class="chartcard line-card">
+  <div class="charthead">
+    <div class="ct">Residential {{ch.evo_unit}} per year <span class="ctsub">— evolution of realised demand</span></div>
+    <div class="legend"><span class="lg"><i style="background:{{s1}}"></i>{{ch.evo_scope}} · notarial</span></div>
+  </div>
+  <svg class="line" viewBox="0 0 {{evo.W}} {{evo.H}}" preserveAspectRatio="xMidYMid meet"
+       data-hits='{{ evo.hits|tojson }}' data-top="{{evo.plot_top}}" data-bot="{{evo.plot_bot}}">
+    {% for t in evo.yticks %}
+      <line class="grid" x1="58" x2="{{evo.W-70}}" y1="{{t.y}}" y2="{{t.y}}"/>
+      <text class="axis" x="52" y="{{t.y+4}}" text-anchor="end">{{t.label}}</text>
+    {% endfor %}
+    {% for t in evo.xticks %}<text class="axis" x="{{t.x}}" y="{{evo.H-8}}" text-anchor="middle">{{t.label}}</text>{% endfor %}
+    <line class="cross" x1="0" x2="0" y1="0" y2="0"/>
+    {% for p in evo.plines %}
+      <polyline points="{{p.pts}}" fill="none" stroke="{{p.color}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="{{p.end_x}}" cy="{{p.end_y}}" r="4" fill="{{p.color}}"/>
+    {% endfor %}
+  </svg>
+  <div class="tip"></div>
+  <div class="note sm">{{ch.evo_partial}} is year-to-date, not a full year.
+    {% if 'reporting' in ch.evo_scope %}Shown per reporting barri: the source suppresses small cells
+    (only {{ch.evo_reporting|min}} of 73 barris reported in the thinnest year, {{ch.evo_reporting|max}} in the fullest),
+    so a raw city total would read as a crash where reporting simply thinned.{% endif %}
+    Asking prices carry no history yet: the crawl re-runs daily, so price cuts and days-on-market build a
+    per-postcode series from here.</div>
+</div>
+{% endif %}
+
+<!-- the comps themselves, and how the number was reached -->
+<div class="twocol">
+  <div class="chartcard">
+    <div class="charthead"><div class="ct">Comparables used ({{v.comps|length}} nearest by size)</div>
+      <div class="legend"><span class="lg">fact_listing · deduped</span></div></div>
+    <table class="comps">
+      <thead><tr><th>Location</th><th>Surface</th><th>Price</th><th>€/m²</th><th>On market</th><th>Sources</th></tr></thead>
+      <tbody>
+      {% for c in v.comps %}
+        <tr><td>{{c.where}}</td><td>{{c.m2}} m²</td><td>{{ money(c.price,'EUR') }}</td>
+            <td>€{{ '{:,}'.format(c.ppm2) }}</td><td>{{ c.dom ~ 'd' if c.dom else '—' }}</td><td>{{c.sources}}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="chartcard">
+    <div class="charthead"><div class="ct">How the estimate and confidence are derived</div></div>
+    <ol class="derive">{% for s in v.est_steps %}<li>{{s}}</li>{% endfor %}</ol>
+    <div class="conf-verdict {{v.confidence|lower}}">Confidence <b>{{v.confidence}}</b> — {{v.confidence_why}}.</div>
+  </div>
+</div>
+
+<div class="note">Every panel answers one line of the brief: pricing per zip, per square metre, per building type,
+per street, for stock bought with tenants in place, and how demand has moved. Comps at <b>postcode</b> grain from
+<b>fact_listing</b>; cadastral benchmark bridged postcode→barri via <b>re_postcode_barri</b> (≥5% share floor)
+against the <b>signal_barri_panel</b> year values.</div>
+
+<script>
+document.querySelectorAll('.line-card').forEach(function(card){
+  var svg=card.querySelector('svg.line'), tip=card.querySelector('.tip'), cross=svg.querySelector('.cross');
+  var hits=JSON.parse(svg.dataset.hits), top=+svg.dataset.top, bot=+svg.dataset.bot, vb=svg.viewBox.baseVal;
+  svg.addEventListener('mousemove',function(e){
+    var r=svg.getBoundingClientRect(), x=(e.clientX-r.left)/r.width*vb.width;
+    var h=hits.reduce(function(a,b){return Math.abs(b.x-x)<Math.abs(a.x-x)?b:a;});
+    cross.setAttribute('x1',h.x);cross.setAttribute('x2',h.x);cross.setAttribute('y1',top);cross.setAttribute('y2',bot);
+    cross.style.display='block';
+    tip.innerHTML='<b>'+h.month+'</b>'+h.rows.map(function(o){return '<span><i style="background:'+o.color+'"></i>'+o.name+' '+o.val+'</span>';}).join('');
+    tip.style.display='block'; tip.style.left=Math.min(Math.max(h.x/vb.width*r.width,70),r.width-110)+'px';
+  });
+  svg.addEventListener('mouseleave',function(){cross.style.display='none';tip.style.display='none';});
+});
+</script>
+{% endblock %}

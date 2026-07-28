@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block subtitle %}Favorites{% endblock %}
+{% block main %}
+<div class="pagehead"><div><h1>Favorites</h1><div class="count">{{fav.folders|length}} folders</div></div></div>
+<div class="folders">
+  {% for f in fav.folders %}
+  <div class="folder"><div style="font-weight:600">{{f.name}}</div><div class="ct">{{f.count}} items</div></div>
+  {% endfor %}
+</div>
+<div class="section-title">Saved properties</div>
+<div class="grid">
+  {% for p in fav['items'] %}
+  <a class="card" href="/property/{{p.id}}">
+    <div class="photo" style="background:{{p.photo}};height:150px"><span class="badge">{{p.operation}}</span></div>
+    <div class="body">
+      <div class="price">{{ money(p.price, p.currency) }}</div>
+      <div class="addr">{{p.address}}, {{p.city}}</div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+<div class="note">Backed by /api/v1/mobile/favourites/folder and /favourites/items.</div>
+{% endblock %}

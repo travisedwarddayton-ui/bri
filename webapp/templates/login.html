@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block auth %}
+<div class="authcard">
+  <div class="logo"><img src="/static/img/logo.png" alt="BRI"></div>
+  <h2>Real estate market intelligence</h2>
+  <input class="field" type="email" placeholder="Work email" value="demo@bri.local">
+  <input class="field" type="password" placeholder="Password" value="········">
+  <a href="/sourcing"><button class="btn" style="width:100%">Log in</button></a>
+  <div class="divider">or</div>
+  <a href="/sourcing"><button class="btn alt" style="width:100%">Continue with Google</button></a>
+  <a href="/sourcing"><button class="btn alt" style="width:100%">Continue with Apple</button></a>
+  <a href="/sourcing"><button class="btn alt" style="width:100%">Email me a magic link</button></a>
+</div>
+{% endblock %}

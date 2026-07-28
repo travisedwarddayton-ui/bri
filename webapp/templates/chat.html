@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block subtitle %}Chat{% endblock %}
+{% block main %}
+<div class="chatwrap">
+  <aside class="convlist">
+    <a class="newchat" href="/chat/new">+ New chat</a>
+    {% for c in convs %}
+    <a class="conv {{ 'on' if c.id==cid }}" href="/chat?c={{c.id}}">{{ c.title }}</a>
+    {% endfor %}
+  </aside>
+
+  <section class="chatpane">
+    <div class="thread" id="thread">
+      {% if not messages %}
+      <div class="empty">
+        <div class="orb">✦</div>
+        <h2>Barcelona AI — data analyst</h2>
+        <p>Ask about the Barcelona market. I query the lakehouse live and chart it when it helps.</p>
+        <div class="suggest">
+          <button onclick="ask(this)">Median asking €/m² by district?</button>
+          <button onclick="ask(this)">Which districts are heating up?</button>
+          <button onclick="ask(this)">Value a 90 m² flat in 08002</button>
+          <button onclick="ask(this)">How have transactions trended?</button>
+        </div>
+      </div>
+      {% endif %}
+      {% for m in messages %}
+        <div class="msg {{m.role}}">
+          <div class="bubble">{{ m.content }}</div>
+          {% if m.chart %}<div class="chartwrap">{{ m.chart|safe }}</div>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+    <form class="composer" id="composer">
+      <input id="q" autocomplete="off" placeholder="Ask about Barcelona real estate…">
+      <button type="submit">Send</button>
+    </form>
+  </section>
+</div>
+
+<script>
+const CID = "{{cid}}";
+const thread = document.getElementById('thread');
+function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function add(role, html){
+  const e=document.getElementById('empty'); if(e) e.remove();
+  const d=document.createElement('div'); d.className='msg '+role;
+  d.innerHTML='<div class="bubble">'+html+'</div>';
+  thread.appendChild(d); thread.scrollTop=thread.scrollHeight; return d;
+}
+function ask(b){ document.getElementById('q').value=b.textContent; send(); }
+// send() is async, so it returns a Promise — and a Promise is truthy. An inline
+// onsubmit="return send()" therefore never cancelled the submit: the form navigated,
+// which aborted the in-flight POST (net::ERR_ABORTED) and reloaded the page with the
+// reply thrown away. Cancel the event itself instead.
+document.getElementById('composer').addEventListener('submit', function(e){
+  e.preventDefault();
+  send();
+});
+// The agent streams: every reasoning step lands as it completes, then the answer is
+// written token by token. Nothing sits in silence waiting for a whole response.
+const ICON={read:'◎',route:'⌥',query:'▤',chart:'▦',llm:'✦'};
+function send(){
+  const q=document.getElementById('q'); const text=q.value.trim(); if(!text) return false;
+  const emp=thread.querySelector('.empty'); if(emp) emp.remove();
+  add('user', esc(text)); q.value='';
+
+  const msg=add('assistant','');
+  const bubble=msg.querySelector('.bubble');
+  const cot=document.createElement('div'); cot.className='cot';
+  cot.innerHTML='<div class="cothead"><span class="dot"></span><b>Thinking</b><span class="cotms"></span></div><ol class="cotsteps"></ol>';
+  msg.insertBefore(cot, bubble);
+  const steps=cot.querySelector('.cotsteps');
+  bubble.innerHTML='<span class="typing">…</span>';
+
+  const es=new EventSource('/chat/stream?c='+encodeURIComponent(CID)+'&message='+encodeURIComponent(text));
+  let answer='', started=Date.now();
+
+  es.addEventListener('step', e=>{
+    const s=JSON.parse(e.data);
+    const li=document.createElement('li');
+    li.innerHTML='<span class="ci">'+(ICON[s.k]||'•')+'</span><span class="ct2"><b>'+esc(s.t)+'</b>'+
+                 (s.d?'<span class="cd">'+esc(s.d)+'</span>':'')+'</span>'+
+                 (s.ms!==undefined?'<span class="cms">'+s.ms+'ms</span>':'');
+    steps.appendChild(li); thread.scrollTop=thread.scrollHeight;
+  });
+  es.addEventListener('token', e=>{
+    if(!answer) bubble.innerHTML='';
+    answer+=JSON.parse(e.data).v;
+    bubble.innerHTML=esc(answer.replace(/<think>[\s\S]*?<\/think>/g,'').trim()).replace(/\n/g,'<br>');
+    thread.scrollTop=thread.scrollHeight;
+  });
+  es.addEventListener('done', e=>{
+    const d=JSON.parse(e.data);
+    if(!answer) bubble.textContent='(no answer returned)';
+    if(d.chart){const cw=document.createElement('div'); cw.className='chartwrap'; cw.innerHTML=d.chart; msg.appendChild(cw);}
+    cot.classList.add('finished');
+    cot.querySelector('.cotms').textContent=((Date.now()-started)/1000).toFixed(1)+'s total · '+d.ms+'ms on the GPU';
+    cot.querySelector('.cothead b').textContent='Reasoning';
+    es.close(); thread.scrollTop=thread.scrollHeight;
+  });
+  es.onerror=()=>{ if(!answer) bubble.textContent='(error contacting the analyst)'; cot.classList.add('finished'); es.close(); };
+  return false;
+}
+</script>
+{% endblock %}

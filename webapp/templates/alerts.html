@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block subtitle %}Alerts{% endblock %}
+{% block main %}
+<div class="pagehead"><div><h1>Alerts</h1><div class="count">{{alerts|length}} saved searches</div></div></div>
+<div class="rows">
+  {% for a in alerts %}
+  <div class="alert">
+    <div class="top">
+      <div style="font-weight:600">{{a.name}}</div>
+      {% if a.new_count %}<span class="new">{{a.new_count}} new</span>{% endif %}
+    </div>
+    <div class="crit">
+      {{a.operation|capitalize}} · {{a.city}}
+      {% if a.bedrooms_from %} · {{a.bedrooms_from}}{% if a.bedrooms_to %}–{{a.bedrooms_to}}{% endif %} bed{% endif %}
+      {% if a.max_price %} · up to {{ money(a.max_price) }}{% endif %} · {{a.frequency}}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<div class="note">Backed by /api/v1/mobile/alerts-list, create-alert and delete-alert.</div>
+{% endblock %}

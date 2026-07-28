@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block subtitle %}Sourcing{% endblock %}
+{% block main %}
+<div class="pagehead">
+  <div>
+    <h1>Sourcing</h1>
+    <div class="count">{% if q or op %}<b>{{ '{:,}'.format(matched) }}</b> match{{ 'es' if matched != 1 }}{% if q %} for "{{q}}"{% endif %}{% if matched > props|length %} · showing the top {{ props|length }} by price{% endif %}
+      · of {{ '{:,}'.format(total) }} live listings{% else %}{{ props|length }} of {{ '{:,}'.format(total) }} live listings · fact_listing (deduped across portals){% endif %}</div>
+  </div>
+  <div class="chips">
+    <a class="chip {{ 'on' if not op }}" href="/sourcing?q={{q}}">All</a>
+    <a class="chip {{ 'on' if op=='sale' }}" href="/sourcing?q={{q}}&op=sale">For sale</a>
+    <a class="chip {{ 'on' if op=='rent' }}" href="/sourcing?q={{q}}&op=rent">To rent</a>
+  </div>
+</div>
+
+<div class="grid">
+  {% for p in props %}
+  <a class="card" href="/property/{{p.id}}">
+    <div class="photo" style="background:{{p.photo}}">
+      {% if p.n_photos %}<img src="/img/{{p.id}}/0.jpg" alt="" loading="lazy" onerror="this.remove()">{% endif %}
+      <span class="badge">{{p.operation}}</span>
+      {% if p.is_rented %}<span class="badge rent-badge">With tenants</span>
+      {% elif p.is_bank %}<span class="badge bank">Auction</span>{% endif %}
+      <span class="sources">{{p.n_sources}} source{{'s' if p.n_sources>1}}</span>
+    </div>
+    <div class="body">
+      <div class="price">
+        {{ money(p.price, 'EUR') }}{% if p.operation=='rent' %}<span class="u">/mo</span>{% endif %}
+        {% if p.price_reduced %}<span class="trend down">▼ price cut</span>{% endif %}
+      </div>
+      <div class="addr">{{p.address}}{% if p.city and p.city != p.address %}, {{p.city}}{% endif %}</div>
+      <div class="facts">
+        <span><b>{{p.bedrooms}}</b> bed</span><span><b>{{p.bathrooms}}</b> bath</span>
+        <span><b>{{p.surface}}</b> m²</span><span>€{{p.price_per_sq_m}}/m²</span>
+      </div>
+      <div class="src-tag">{{p.property_type}}{% if p.dom %} · {{p.dom}}d on market{% endif %}</div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% if not props %}<div class="note">No listings match. Try clearing the filter.</div>{% endif %}
+{% endblock %}
