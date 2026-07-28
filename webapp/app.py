@@ -272,17 +272,21 @@ def market():
     ask_rows = data.asking_by_district()                          # REAL: fact_listing €/m²
     ty, tc = data.tx_by_year()                                    # REAL: fact_transaction
     mom = data.momentum_by_district()                            # REAL: signal_demand_momentum
-    # demand context on the SAME axis: both are counts of dwellings per year in the same
-    # city, 10k-26k, so no second scale is needed and none is invented
-    iy = data.intent_yearly()
-    align = dict(zip(iy["years"], iy["sale"]))
+    # The green line is the CEDULA D'HABITABILITAT, not the energy certificate. A notary
+    # cannot execute the deed without one, so grants lead completions; the energy
+    # certificate leads ADVERTS, which is a different event, and it is used on the supply
+    # surfaces instead. Both series count dwellings per year in the same city, 20-35k, so
+    # they share one axis and no second scale is invented.
+    cy = data.cedula_yearly()
+    align = dict(zip(cy["years"], cy["granted"]))
     line = linechart({"Residential transactions":(S1,[float(c) for c in tc]),
-                      "Sale intent filed":(S3,[float(align.get(str(y), 0)) for y in ty])},
+                      "Cèdules d'habitabilitat granted":(S3,[float(align.get(str(y), 0)) for y in ty])},
                      ty, unit="", trend_of="Residential transactions", trend_skip_last=1)
     stock = barchart(ask_rows, pl=168)
     mombar = barchart([(d, v) for d, v in mom], pl=168, signed=True)
     return render_template("market.html", active="market", kpis=kpis, line=line,
                            stock=stock, mombar=mombar, s3=S3, pipeline=data.demand_pipeline(),
+                           ced=data.cedula_pipeline(),
                            seq=SEQ, good=GOOD, bad=BAD, s1=S1)
 
 @app.route("/img/<pid>/<int:idx>.jpg")
@@ -510,11 +514,11 @@ def _run_tool(tool, postcode, question):
                 _bar_svg(barchart([(d, v) for d, v in rows], pl=176, signed=True), "Demand momentum by district", signed=True))
     if tool == "transactions_trend":
         ty, tc = data.tx_by_year()
-        iy = data.intent_yearly()
-        align = dict(zip(iy["years"], iy["sale"]))
+        cy = data.cedula_yearly()
+        align = dict(zip(cy["years"], cy["granted"]))
         intent = [float(align.get(str(y), 0)) for y in ty]
         line = linechart({"Transactions": (S1, [float(c) for c in tc]),
-                          "Sale intent filed": (S3, intent)}, ty, unit="",
+                          "Cèdules granted": (S3, intent)}, ty, unit="",
                          trend_of="Transactions", trend_skip_last=1)   # newest year is YTD
         t = line.get("trend")
         # the newest year is year-to-date; without saying so the model reports it as a full year
@@ -525,10 +529,11 @@ def _run_tool(tool, postcode, question):
             txt += (f". Fitted TREND over the {t['n']} complete years: {t['slope']:+,.0f} per year "
                     f"({t['pct']:+.1f}%/yr), R2 {t['r2']:.2f} ({t['direction']}); the partial year is "
                     f"excluded from the fit.")
-        txt += (". The chart also carries SALE INTENT FILED per year (green), from energy "
-                "certificates that by law precede any listing: "
+        txt += (". The chart also carries CEDULES D'HABITABILITAT GRANTED per year (green): "
                 + ", ".join(f"{y}:{int(v):,}" for y, v in zip(ty, intent) if v)
-                + ". That series leads the market; transactions lag it.")
+                + ". A notary cannot execute the deed without one, so grants LEAD completions. "
+                  "This is NOT the energy certificate, which is required to advertise rather than "
+                  "to complete and leads listings instead of deeds.")
         return (txt, _line_svg(line, "Residential transactions per year"))
     if tool == "demand_intent":
         p = data.demand_pipeline()

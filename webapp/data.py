@@ -523,16 +523,24 @@ def _intent_line():
     from a legally required filing rather than from the model's imagination."""
     try:
         p = demand_pipeline()
+        c = cedula_pipeline()
         top = intent_by_postcode()[:5]
     except Exception:
         return "Forward supply signal: unavailable."
-    return ("FORWARD SUPPLY SIGNAL (energy certificates, filed by law BEFORE any listing and "
-            f"stating sale or rent; data to {p['latest']}): last 90 days {p['sale90']:,} sale-intent "
-            f"({p['sale_delta']:+.1f}% vs prior 90d) and {p['rent90']:,} rent-intent filings, against "
-            f"{p['listed']:,} live listings = {p['ratio']} filings per listing citywide. Highest "
-            "intent-per-listing postcodes (supply forming faster than it has surfaced): "
-            + ", ".join(f"{r['postcode']} {r['ratio']}x" for r in top)
-            + ". The filing-to-listing lag is NOT measured, so never quote a lead time in days.")
+    return (
+        "FORWARD SIGNALS. Two DIFFERENT legal instruments — do not conflate them:\n"
+        f"(a) ENERGY CERTIFICATE, required to ADVERTISE a dwelling and states whether it is for "
+        f"sale or rent, so it leads LISTINGS. Data to {p['latest']}: last 90 days {p['sale90']:,} "
+        f"sale-intent ({p['sale_delta']:+.1f}% vs prior 90d) and {p['rent90']:,} rent-intent filings, "
+        f"against {p['listed']:,} live listings = {p['ratio']} per listing citywide. Highest "
+        "intent-per-listing postcodes (supply forming faster than it has surfaced): "
+        + ", ".join(f"{r['postcode']} {r['ratio']}x" for r in top) + ".\n"
+        f"(b) CEDULA D'HABITABILITAT, required to COMPLETE a transfer or a letting — the notary "
+        f"needs it at the deed — so it leads TRANSACTIONS, and it does NOT distinguish sale from "
+        f"rent. Data to {c['latest']}: {c['in_process']:,} applications in process, "
+        f"{c['expiring_12m']:,} grants expiring within 12 months (each an owner who must renew "
+        f"before they can legally sell or let), {c['applied90']:,} applied in the last 90 days.\n"
+        "Neither lag is measured, so never quote a lead time in days or weeks.")
 
 
 def chat_context(user_msg=""):
@@ -920,6 +928,49 @@ def intent_monthly(months=24):
                 sale=[int(v) for v in g.get("sale", pd.Series(0, index=g.index))],
                 rent=[int(v) for v in g.get("rent", pd.Series(0, index=g.index))],
                 latest=str(e.day.max())[:10] if e.day.notna().any() else None)
+
+
+# The two certificates are NOT interchangeable and they lead different things:
+#
+#   energy certificate   required to ADVERTISE. States sale or rent. Leads LISTINGS.
+#   cedula habitabilitat required to COMPLETE the transfer or the letting: the notary
+#                        needs it at the deed. Says nothing about sale vs rent.
+#                        Leads TRANSACTIONS.
+#
+# So the green line on a chart of notarial transactions is the cedula, not the energy
+# certificate: completions are led by the document completions require. The energy
+# certificate belongs on the supply side, where it is used.
+@functools.lru_cache(maxsize=4)
+def _cedules():
+    c = _t("bcn_real_estate_certificate_occupancy",
+           ("municipi", "estat_cedula", "data_resolucio", "data_solicitud", "data_fi_vigencia"))
+    c = c[c.municipi == "Barcelona"].copy()
+    for col in ("data_resolucio", "data_solicitud", "data_fi_vigencia"):
+        c[col] = pd.to_datetime(c[col].astype(str).str.slice(0, 10), errors="coerce")
+    return c
+
+
+def cedula_yearly(since=2019):
+    """Cedules granted per year: the completion-side leading indicator."""
+    c = _cedules().dropna(subset=["data_resolucio"])
+    g = c[c.data_resolucio.dt.year >= since].groupby(c.data_resolucio.dt.year).size().sort_index()
+    return dict(years=[str(int(y)) for y in g.index], granted=[int(v) for v in g.values])
+
+
+def cedula_pipeline():
+    """Forward supply the cedula can see and nothing else can: applications still being
+    processed, and grants about to expire. An expired cedula is a legal block on selling
+    or letting, so a cluster of expiries is a cluster of owners who must act to transact."""
+    c = _cedules()
+    latest = c.data_solicitud.max()
+    now = c.data_resolucio.max()
+    in_process = int((c.estat_cedula == "En tramitació").sum())
+    granted = c[c.estat_cedula == "Atorgada"]
+    expiring = int(granted.data_fi_vigencia.between(now, now + pd.Timedelta(days=365)).sum())
+    expired = int((c.estat_cedula == "Caducada").sum())
+    applied90 = int((c.data_solicitud >= latest - pd.Timedelta(days=90)).sum())
+    return dict(in_process=in_process, expiring_12m=expiring, expired_pool=expired,
+                applied90=applied90, latest=str(latest)[:10])
 
 
 def intent_yearly(since=2019):

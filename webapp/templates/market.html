@@ -28,7 +28,7 @@
       <span class="ctsub">— realised demand against forming supply</span></div>
     <div class="legend">
       <span class="lg"><i style="background:{{s1}}"></i>transactions · notarial</span>
-      <span class="lg"><i style="background:{{s3}}"></i>sale intent filed · energy certificates</span>
+      <span class="lg"><i style="background:{{s3}}"></i>cèdules d'habitabilitat granted</span>
       {% if line.trend %}<span class="lg"><i class="lgline"></i>{{line.trend.label}}</span>{% endif %}
     </div></div>
   <svg class="line" viewBox="0 0 {{line.W}} {{line.H}}" preserveAspectRatio="xMidYMid meet"
@@ -47,12 +47,17 @@
     {% endfor %}
   </svg>
   <div class="tip"></div>
-  <div class="note sm">Green is the leading series: in Catalonia an energy certificate must be filed
-    before a dwelling can be advertised, and it declares whether it is for sale or for rent. Both lines
-    count dwellings per year in the same city, so they share one axis. Last 90 days:
-    <b>{{ '{:,}'.format(pipeline.sale90) }}</b> sale-intent filings ({{ '%+.1f'|format(pipeline.sale_delta) }}%
-    against the prior 90 days) versus <b>{{ '{:,}'.format(pipeline.listed) }}</b> listings on the market.
-    The newest year is partial and is excluded from the fitted trend.</div>
+  <div class="note sm">Green leads blue. A notary cannot execute the deed without a valid
+    <b>cèdula d'habitabilitat</b>, so grants run ahead of completions. Two forward numbers only this
+    register can see: <b>{{ '{:,}'.format(ced.in_process) }}</b> applications still in process, and
+    <b>{{ '{:,}'.format(ced.expiring_12m) }}</b> grants expiring within twelve months, each an owner who
+    must renew before they can legally sell or let. Both lines count dwellings per year in the same city,
+    so they share one axis. The newest year is partial and is excluded from the fitted trend.
+    <br><br>The <b>energy certificate</b> is a different instrument and is not this line: it is required to
+    <em>advertise</em> rather than to complete, and it states sale or rent, so it leads listings instead of
+    deeds and is used on the heat map and in the agent. Last 90 days it carried
+    <b>{{ '{:,}'.format(pipeline.sale90) }}</b> sale-intent filings
+    ({{ '%+.1f'|format(pipeline.sale_delta) }}% against the prior 90 days).</div>
 </div>
 
 <div class="twocol">
