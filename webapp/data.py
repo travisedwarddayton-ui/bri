@@ -599,8 +599,20 @@ def _intent_line():
                  "withdrawn, never as durable yield.\n")
     except Exception:
         hut = ""
+    try:
+        af = affordability()
+        cheap, dear = af[:3], af[-3:]
+        aff = ("AFFORDABILITY (median asking price divided by median household income in that "
+               "barri — this says WHO THE BUYER IS, not how fast stock clears). Local money can "
+               "reach: " + ", ".join(f"{r['barri']} {r['pti']}x" for r in cheap)
+               + ". Bought with money from outside the barri: "
+               + ", ".join(f"{r['barri']} {r['pti']}x" for r in dear)
+               + ". Measured against months of inventory this correlates only r=0.26, so use it "
+                 "to describe the buyer pool and never to forecast a sale.\n")
+    except Exception:
+        aff = ""
     return (
-        absorb + leads + hut +
+        absorb + leads + hut + aff +
         "FORWARD SIGNALS. Two DIFFERENT legal instruments — do not conflate them:\n"
         f"(a) ENERGY CERTIFICATE, required to ADVERTISE a dwelling and states whether it is for "
         f"sale or rent, so it leads LISTINGS. Data to {p['latest']}: last 90 days {p['sale90']:,} "
@@ -779,6 +791,41 @@ def acm_charts(postcode="08002", min_n=3, top_streets=8):
                 cut_share=round((cut > 0).mean() * 100) if len(cut) else 0,
                 city_cut_share=round((sale.price_cut_count.fillna(0) > 0).mean() * 100),
                 n_here=len(here), n_types=len(by_type), n_streets=len(by_street))
+
+
+def affordability(min_listings=10):
+    """Median asking price against median household income, per barri.
+
+    This answers WHO THE BUYER IS, which changes how a listing is marketed. Stock in
+    Pedralbes costs 58.6x local median income and stock in Ciutat Meridiana 7.3x, so the
+    first is sold to money from outside the barri and the second to people who live there.
+
+    It is NOT a predictor of how fast stock clears, and the measurement says so: against
+    months of inventory the correlation is r=0.256, which is a real direction and a weak
+    one, roughly 6% of the variance. Price per m2 (r=0.01) and income alone (r=-0.04) carry
+    none at all. Shown as description, never as a forecast.
+    """
+    m = _t("re_barri_master", ("codi_barri", "nom_barri", "income_median_eur", "gini"))
+    lf = _scope(_t("listings_fact", ("codi_barri", "property_type", "price_per_m2",
+                                     "built_m2", "current_price")))
+    lf = lf[lf.codi_barri.notna()]
+    g = lf.groupby(lf.codi_barri.astype(int)).agg(price=("current_price", "median"),
+                                                  ppm2=("price_per_m2", "median"),
+                                                  n=("current_price", "size"))
+    absorb = {r["codi_barri"]: r for r in absorption_by_barri()}
+    out = []
+    for _, r in m.iterrows():
+        c = int(r.codi_barri)
+        if c not in g.index or pd.isna(r.income_median_eur) or g.loc[c, "n"] < min_listings:
+            continue
+        a = absorb.get(c)
+        out.append(dict(codi_barri=c, barri=r.nom_barri,
+                        income=int(r.income_median_eur), price=int(g.loc[c, "price"]),
+                        ppm2=int(g.loc[c, "ppm2"]), listed=int(g.loc[c, "n"]),
+                        pti=round(g.loc[c, "price"] / r.income_median_eur, 1),
+                        gini=round(float(r.gini), 3) if pd.notna(r.gini) else None,
+                        months=a["months"] if a else None))
+    return sorted(out, key=lambda r: r["pti"])
 
 
 def tourist_pressure(min_listings=10):
@@ -1001,6 +1048,7 @@ MAP_METRICS = {
     # tourist pressure: a yield driver AND a regulatory risk for tenanted residential,
     # which is exactly the stock the client buys. 10,621 licences, unread until now.
     "hut": ("Tourist licences per 100 listings", "{:,.1f}", None, "hut"),
+    "pti": ("Price ÷ local income", "{:,.1f}×", None, "pti"),
     # forward-looking, postcode grain only: the certificates carry a postcode, not a barri,
     # and inventing one by bridging would dress a filing in geography it never had
     "intent_sale": ("Sale intent filed (12m)", "{:,.0f}", None, "intent_sale"),
@@ -1036,6 +1084,9 @@ def map_barri(metric="ppm2", transaction="sale"):
     if how == "hut":
         return {r["codi_barri"]: dict(value=r["per_100"], n=r["licences"], name=r["barri"])
                 for r in tourist_pressure()}
+    if how == "pti":
+        return {r["codi_barri"]: dict(value=r["pti"], n=r["listed"], name=r["barri"])
+                for r in affordability()}
     out = {}
     for code, g in lf.groupby(lf.codi_barri.astype(int)):
         if len(g) < MIN_CELL:
