@@ -540,8 +540,20 @@ def _intent_line():
                     "range), so never advise a price cut as a way to sell faster.\n")
     except Exception:
         absorb = ""
+    try:
+        L = listing_leads()[:6]
+        leads = ("LISTING PROSPECTS (cedules d'habitabilitat expiring within 12 months or in "
+                 "process, per barri, divided by the listings already competing there — a cedula "
+                 "is legally required to sell, so an expiring one is an owner who must act; no "
+                 "owner is named and none of this is personal data). Best barris to prospect: "
+                 + ", ".join(f"{r['barri']} {r['per_listing']} per rival listing "
+                             f"({r['expiring']} expiring, {r['in_process']} in process, "
+                             f"{r['listed']} listed, {r['months']}mo inventory)" for r in L)
+                 + ".\n")
+    except Exception:
+        leads = ""
     return (
-        absorb +
+        absorb + leads +
         "FORWARD SIGNALS. Two DIFFERENT legal instruments — do not conflate them:\n"
         f"(a) ENERGY CERTIFICATE, required to ADVERTISE a dwelling and states whether it is for "
         f"sale or rent, so it leads LISTINGS. Data to {p['latest']}: last 90 days {p['sale90']:,} "
@@ -835,6 +847,7 @@ MAP_METRICS = {
     "size": ("Median size", "{:,.0f} m²", "built_m2", "median"),
     # barri grain: it needs the notarial transaction rate, which resolves at barri
     "absorption": ("Months of inventory", "{:,.1f} mo", None, "absorption"),
+    "leads": ("Listing prospects per rival listing", "{:,.2f}", None, "leads"),
     # forward-looking, postcode grain only: the certificates carry a postcode, not a barri,
     # and inventing one by bridging would dress a filing in geography it never had
     "intent_sale": ("Sale intent filed (12m)", "{:,.0f}", None, "intent_sale"),
@@ -864,6 +877,9 @@ def map_barri(metric="ppm2", transaction="sale"):
     if how == "absorption":
         return {r["codi_barri"]: dict(value=r["months"], n=r["listings"], name=r["barri"])
                 for r in absorption_by_barri()}
+    if how == "leads":
+        return {r["codi_barri"]: dict(value=r["per_listing"], n=r["listed"], name=r["barri"])
+                for r in listing_leads()}
     out = {}
     for code, g in lf.groupby(lf.codi_barri.astype(int)):
         if len(g) < MIN_CELL:
@@ -1101,6 +1117,48 @@ def absorption_by_barri(min_listings=10):
                       if r.tx_prior_12m else None)))
     out.sort(key=lambda r: r["months"])
     return out
+
+
+def listing_leads(min_listings=5):
+    """Where to prospect for listings, which is the agent's actual constraint.
+
+    A cedula d'habitabilitat is legally required to sell or let, and it expires. So the
+    register names the GEOGRAPHY of owners who must act before they can transact, without
+    naming any owner: nothing here is personal data.
+
+      in_process  applications being processed now: preparing to transact
+      expiring    grants lapsing within 12 months: must renew before they can sell
+      expired     already lapsed: cannot transact at all until renewed
+
+    Scored per barri as prospects per competing listing, because 1,100 expiring cedules
+    against 850 rival listings is a worse place to farm than 300 against 30. Absorption is
+    carried alongside rather than folded in: a fast barri is easier to sell in once won,
+    but it is a different fact and mixing the two into one number hides which is driving it.
+    """
+    try:
+        ced = _t("re_cedula_barri", ("codi_barri", "nom_barri", "in_process", "expiring", "expired"))
+    except Exception:
+        return []
+    absorb = {r["codi_barri"]: r for r in absorption_by_barri(min_listings=min_listings)}
+    lf = _scope(_t("listings_fact", ("codi_barri", "property_type", "price_per_m2", "built_m2")))
+    lf = lf[lf.codi_barri.notna()]                  # the key must come from the FILTERED frame
+    stock = lf.groupby(lf.codi_barri.astype(int)).size()
+
+    out = []
+    for _, r in ced.iterrows():
+        code = int(r.codi_barri)
+        listed = int(stock.get(code, 0))
+        if listed < min_listings:
+            continue
+        prospects = int(r.in_process) + int(r.expiring)
+        a = absorb.get(code)
+        out.append(dict(codi_barri=code, barri=r.nom_barri,
+                        in_process=int(r.in_process), expiring=int(r.expiring),
+                        expired=int(r.expired), listed=listed,
+                        per_listing=round(prospects / listed, 2),
+                        months=a["months"] if a else None,
+                        ppm2=a["ppm2"] if a else None))
+    return sorted(out, key=lambda r: -r["per_listing"])
 
 
 def absorption_city():
