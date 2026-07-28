@@ -249,7 +249,21 @@ def momentum_by_district():
                   key=lambda r: r[1])
 
 # ---- Sourcing (DEDUPED: one row per property_key) ----
-def listings(op="", q="", limit=24):
+# Sort orders offered on the grid. Price high-to-low stays the default because sourcing
+# leads with the largest tickets, but a buyer hunting value needs the inverse and the
+# per-m2 orders, and days-on-market is how stale stock surfaces.
+SORTS = {
+    "price_desc": ("Price high to low", "current_price", False),
+    "price_asc": ("Price low to high", "current_price", True),
+    "ppm2_desc": ("€/m² high to low", "price_per_m2", False),
+    "ppm2_asc": ("€/m² low to high", "price_per_m2", True),
+    "dom_desc": ("Longest on market", "days_on_market", False),
+    "cuts_desc": ("Most price cuts", "price_cut_count", False),
+}
+DEFAULT_SORT = "price_desc"
+
+
+def listings(op="", q="", limit=24, sort=DEFAULT_SORT):
     cols = ("property_key", "n_sources", "transaction_type", "property_type", "nom_barri",
             "district", "postcode", "current_price", "price_per_m2", "built_m2", "rooms",
             "baths", "days_on_market", "is_rented_with_tenants", "is_auctioned", "price_cut_count",
@@ -280,7 +294,11 @@ def listings(op="", q="", limit=24):
             if len(exact):
                 lf = exact
     matched = len(lf)                              # what the FILTER found, not the page size
-    lf = lf.sort_values("current_price", ascending=False).head(limit).reset_index(drop=True)
+    _label, col, asc = SORTS.get(sort, SORTS[DEFAULT_SORT])
+    # na_position last in both directions: a listing with no days-on-market or no recorded
+    # cut is missing that fact, and missing is not "lowest"
+    lf = (lf.sort_values(col, ascending=asc, na_position="last")
+            .head(limit).reset_index(drop=True))
     numc = ["current_price", "price_per_m2", "built_m2", "rooms", "baths", "days_on_market", "n_sources", "price_cut_count"]
     lf[numc] = lf[numc].fillna(0)
     lf[["is_rented_with_tenants", "is_auctioned"]] = lf[["is_rented_with_tenants", "is_auctioned"]].fillna(False)

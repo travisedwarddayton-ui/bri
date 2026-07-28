@@ -252,9 +252,13 @@ def login(): return render_template("login.html")
 @app.route("/sourcing")
 def sourcing():
     q = request.args.get("q",""); op = request.args.get("op","")
-    items, matched = data.listings(op=op, q=q, limit=24)            # REAL: listing_observation
+    sort = request.args.get("sort", data.DEFAULT_SORT)
+    if sort not in data.SORTS:
+        sort = data.DEFAULT_SORT
+    items, matched = data.listings(op=op, q=q, limit=24, sort=sort)  # REAL: listing_observation
     return render_template("sourcing.html", props=items, q=q, op=op, active="sourcing",
-                           matched=matched, total=data.listing_count())
+                           matched=matched, total=data.listing_count(),
+                           sort=sort, sorts=data.SORTS)
 
 @app.route("/market")
 def market():

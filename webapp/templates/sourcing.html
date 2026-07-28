@@ -4,13 +4,23 @@
 <div class="pagehead">
   <div>
     <h1>Sourcing</h1>
-    <div class="count">{% if q or op %}<b>{{ '{:,}'.format(matched) }}</b> match{{ 'es' if matched != 1 }}{% if q %} for "{{q}}"{% endif %}{% if matched > props|length %} · showing the top {{ props|length }} by price{% endif %}
-      · of {{ '{:,}'.format(total) }} live listings{% else %}{{ props|length }} of {{ '{:,}'.format(total) }} live listings · fact_listing (deduped across portals){% endif %}</div>
+    <div class="count">{% if q or op %}<b>{{ '{:,}'.format(matched) }}</b> match{{ 'es' if matched != 1 }}{% if q %} for "{{q}}"{% endif %}{% if matched > props|length %} · showing {{ props|length }}, {{ sorts[sort][0]|lower }}{% endif %}
+      · of {{ '{:,}'.format(total) }} live listings{% else %}{{ props|length }} of {{ '{:,}'.format(total) }} live listings · {{ sorts[sort][0]|lower }} · fact_listing (deduped across portals){% endif %}</div>
   </div>
-  <div class="chips">
-    <a class="chip {{ 'on' if not op }}" href="/sourcing?q={{q}}">All</a>
-    <a class="chip {{ 'on' if op=='sale' }}" href="/sourcing?q={{q}}&op=sale">For sale</a>
-    <a class="chip {{ 'on' if op=='rent' }}" href="/sourcing?q={{q}}&op=rent">To rent</a>
+  <div class="headtools">
+    <div class="chips">
+      <a class="chip {{ 'on' if not op }}" href="/sourcing?q={{q|urlencode}}&sort={{sort}}">All</a>
+      <a class="chip {{ 'on' if op=='sale' }}" href="/sourcing?q={{q|urlencode}}&op=sale&sort={{sort}}">For sale</a>
+      <a class="chip {{ 'on' if op=='rent' }}" href="/sourcing?q={{q|urlencode}}&op=rent&sort={{sort}}">To rent</a>
+    </div>
+    <label class="sortbox">
+      <span>Sort</span>
+      <select onchange="location.href=this.value">
+        {% for key, s in sorts.items() %}
+        <option value="/sourcing?q={{q|urlencode}}&op={{op}}&sort={{key}}" {{ 'selected' if key==sort }}>{{ s[0] }}</option>
+        {% endfor %}
+      </select>
+    </label>
   </div>
 </div>
 
