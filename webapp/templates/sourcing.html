@@ -1,17 +1,25 @@
 {% extends "base.html" %}
 {% block subtitle %}Sourcing{% endblock %}
+{% set qs = '?q=' ~ (q|urlencode) ~ '&op=' ~ op ~ '&sort=' ~ sort %}
 {% block main %}
 <div class="pagehead">
   <div>
     <h1>Sourcing</h1>
-    <div class="count">{% if q or op %}<b>{{ '{:,}'.format(matched) }}</b> match{{ 'es' if matched != 1 }}{% if q %} for "{{q}}"{% endif %}{% if matched > props|length %} · showing {{ props|length }}, {{ sorts[sort][0]|lower }}{% endif %}
-      · of {{ '{:,}'.format(total) }} live listings{% else %}{{ props|length }} of {{ '{:,}'.format(total) }} live listings · {{ sorts[sort][0]|lower }} · fact_listing (deduped across portals){% endif %}</div>
+    <div class="count">
+      {%- if q or op -%}
+        <b>{{ '{:,}'.format(pg.matched) }}</b> match{{ 'es' if pg.matched != 1 }}{% if q %} for "{{q}}"{% endif %}
+      {%- else -%}
+        <b>{{ '{:,}'.format(pg.matched) }}</b> live listings
+      {%- endif -%}
+      {% if pg.matched %} · showing {{ '{:,}'.format(pg.first) }}–{{ '{:,}'.format(pg.last) }}{% endif %}
+      · {{ sorts[sort][0]|lower }} · fact_listing (deduped across portals)</div>
   </div>
   <div class="headtools">
     <div class="chips">
       <a class="chip {{ 'on' if not op }}" href="/sourcing?q={{q|urlencode}}&sort={{sort}}">All</a>
       <a class="chip {{ 'on' if op=='sale' }}" href="/sourcing?q={{q|urlencode}}&op=sale&sort={{sort}}">For sale</a>
       <a class="chip {{ 'on' if op=='rent' }}" href="/sourcing?q={{q|urlencode}}&op=rent&sort={{sort}}">To rent</a>
+      {# filters and sort reset paging: page 7 of the old result set is meaningless in the new one #}
     </div>
     <label class="sortbox">
       <span>Sort</span>
@@ -50,4 +58,25 @@
   {% endfor %}
 </div>
 {% if not props %}<div class="note">No listings match. Try clearing the filter.</div>{% endif %}
+
+{% if pg.pages > 1 %}
+<nav class="pager" aria-label="Listing pages">
+  <a class="pill-ctl {{ 'is-off' if pg.page == 1 }}" href="{{ '/sourcing' ~ qs ~ '&page=' ~ (pg.page - 1) }}"
+     {% if pg.page == 1 %}aria-disabled="true" tabindex="-1"{% else %}rel="prev"{% endif %}>‹ Previous</a>
+
+  <span class="pagerinfo">Page <b>{{ pg.page }}</b> of {{ '{:,}'.format(pg.pages) }}</span>
+
+  <a class="pill-ctl {{ 'is-off' if pg.page == pg.pages }}" href="{{ '/sourcing' ~ qs ~ '&page=' ~ (pg.page + 1) }}"
+     {% if pg.page == pg.pages %}aria-disabled="true" tabindex="-1"{% else %}rel="next"{% endif %}>Next ›</a>
+
+  <label class="jump">
+    <span>Jump to</span>
+    <select onchange="location.href=this.value">
+      {% for n in pg.jump %}
+      <option value="{{ '/sourcing' ~ qs ~ '&page=' ~ n }}" {{ 'selected' if n == pg.page }}>{{ n }}</option>
+      {% endfor %}
+    </select>
+  </label>
+</nav>
+{% endif %}
 {% endblock %}

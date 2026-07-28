@@ -255,10 +255,13 @@ def sourcing():
     sort = request.args.get("sort", data.DEFAULT_SORT)
     if sort not in data.SORTS:
         sort = data.DEFAULT_SORT
-    items, matched = data.listings(op=op, q=q, limit=24, sort=sort)  # REAL: listing_observation
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except ValueError:
+        page = 1
+    items, pg = data.listings(op=op, q=q, limit=24, sort=sort, page=page)
     return render_template("sourcing.html", props=items, q=q, op=op, active="sourcing",
-                           matched=matched, total=data.listing_count(),
-                           sort=sort, sorts=data.SORTS)
+                           pg=pg, total=data.listing_count(), sort=sort, sorts=data.SORTS)
 
 @app.route("/market")
 def market():

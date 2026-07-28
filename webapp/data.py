@@ -263,7 +263,7 @@ SORTS = {
 DEFAULT_SORT = "price_desc"
 
 
-def listings(op="", q="", limit=24, sort=DEFAULT_SORT):
+def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
     cols = ("property_key", "n_sources", "transaction_type", "property_type", "nom_barri",
             "district", "postcode", "current_price", "price_per_m2", "built_m2", "rooms",
             "baths", "days_on_market", "is_rented_with_tenants", "is_auctioned", "price_cut_count",
@@ -297,8 +297,14 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT):
     _label, col, asc = SORTS.get(sort, SORTS[DEFAULT_SORT])
     # na_position last in both directions: a listing with no days-on-market or no recorded
     # cut is missing that fact, and missing is not "lowest"
-    lf = (lf.sort_values(col, ascending=asc, na_position="last")
-            .head(limit).reset_index(drop=True))
+    lf = lf.sort_values(col, ascending=asc, na_position="last")
+    # property_key breaks ties so paging is stable: without it two listings at the same
+    # price can swap order between requests and one of them is then never shown
+    lf = lf.sort_values([col, "property_key"], ascending=[asc, True], na_position="last")
+    pages = max(1, -(-matched // limit))
+    page = min(max(int(page or 1), 1), pages)
+    start = (page - 1) * limit
+    lf = lf.iloc[start:start + limit].reset_index(drop=True)
     numc = ["current_price", "price_per_m2", "built_m2", "rooms", "baths", "days_on_market", "n_sources", "price_cut_count"]
     lf[numc] = lf[numc].fillna(0)
     lf[["is_rented_with_tenants", "is_auctioned"]] = lf[["is_rented_with_tenants", "is_auctioned"]].fillna(False)
@@ -313,7 +319,17 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT):
             is_bank=bool(r.is_auctioned), price_reduced=int(r.price_cut_count) > 0,
             dom=int(r.days_on_market), photo=_GRAD[i % len(_GRAD)],
             n_photos=_photo_count(r.image_count, r.source_listing_ids)))
-    return out, matched
+    # a 517-entry page dropdown is unusable, so the jump list thins out with distance:
+    # every page nearby, then a coarsening ladder to the ends
+    near = set(range(max(1, page - 3), min(pages, page + 3) + 1))
+    step = 10
+    while step < pages:
+        near.update(n for n in (page - step, page + step) if 1 <= n <= pages)
+        step *= 5
+    near.update({1, pages})
+    return out, dict(matched=matched, page=page, pages=pages, limit=limit,
+                     first=start + 1 if out else 0, last=start + len(out),
+                     jump=sorted(near))
 
 def listing_count(): return len(_t("listings_fact", ("property_key",)))
 

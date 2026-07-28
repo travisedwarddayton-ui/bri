@@ -74,6 +74,19 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
 .chip{color:var(--muted)}
 .chip.on{background:var(--brand);color:#fff;border-color:var(--brand);font-weight:600}
 
+/* ---------- pagination ---------- */
+.pager{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px}
+.pager .pill-ctl{text-decoration:none}
+.pager .is-off{opacity:.4;pointer-events:none}
+.pagerinfo{font-size:14px;color:var(--muted)}
+.pagerinfo b{color:var(--ink)}
+.jump{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.jump select{min-height:38px;padding:8px 32px 8px 14px;border-radius:999px;border:1px solid var(--line);
+  background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2366748f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 13px center;
+  font:inherit;font-size:14px;color:var(--ink);-webkit-appearance:none;appearance:none;cursor:pointer}
+.jump select:hover{border-color:#c9d3e6}
+@media(max-width:560px){.jump{display:none}.pager{gap:10px}}
+
 /* ---------- property grid ---------- */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
 .card{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--card);
