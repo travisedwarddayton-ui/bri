@@ -38,17 +38,40 @@ img{max-width:100%}
 h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
 .pagehead .count{color:var(--muted);font-size:14px}
 
+/* ---------- controls ----------
+   TWO control shapes in the whole app, so a button reads as the same object wherever it
+   appears. Everything below derives from these; nothing sets its own height or radius.
+     pill      38px, fully rounded — filters, sort, suggested questions
+     button    44px, 12px radius   — the primary action in a form
+   Colour still carries hierarchy: an inactive filter is muted, an action is ink, the
+   primary action is brand-filled. Shape stays constant, meaning does not. */
+.pill-ctl,.chip,.sortbox select,.suggest button,.lcsuggest button{
+  min-height:38px;padding:8px 15px;border-radius:999px;border:1px solid var(--line);
+  background:#fff;font:inherit;font-size:14px;font-weight:400;color:var(--ink);
+  display:inline-flex;align-items:center;cursor:pointer;text-align:left}
+.pill-ctl:hover,.chip:hover,.sortbox select:hover,.suggest button:hover,.lcsuggest button:hover{
+  border-color:#c9d3e6}
+.suggest button:hover,.lcsuggest button:hover{color:var(--brand);border-color:var(--brand)}
+.pill-ctl:focus-visible,.chip:focus-visible,.sortbox select:focus-visible,
+.suggest button:focus-visible,.lcsuggest button:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+
+.btn-ctl,.btn,.composer button,.lcform button,.newchat{
+  min-height:44px;padding:0 20px;border-radius:12px;border:1px solid transparent;
+  background:var(--brand);color:#fff;font:inherit;font-size:15px;font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.btn-ctl:hover,.btn:hover,.composer button:hover,.lcform button:hover{background:var(--brand-dark)}
+.btn-ctl:focus-visible,.btn:focus-visible,.composer button:focus-visible,
+.lcform button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.btn.alt,.newchat{background:#fff;color:var(--brand);border-color:var(--line)}
+.btn.alt:hover,.newchat:hover{background:#eaf0ff;border-color:#c9d3e6}
+
 /* ---------- filters ---------- */
 .headtools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .sortbox{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
-.sortbox select{border:1px solid var(--line);border-radius:999px;padding:8px 32px 8px 14px;font:inherit;
-  font-size:14px;color:var(--ink);background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2366748f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 13px center;
-  -webkit-appearance:none;appearance:none;cursor:pointer}
-.sortbox select:hover{border-color:#c9d3e6}
-.sortbox select:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.sortbox select{padding-right:34px;-webkit-appearance:none;appearance:none;
+  background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2366748f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 14px center}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
-.chip{border:1px solid var(--line);border-radius:999px;padding:8px 15px;font-size:14px;color:var(--muted);background:#fff}
-.chip:hover{border-color:#c9d3e6}
+.chip{color:var(--muted)}
 .chip.on{background:var(--brand);color:#fff;border-color:var(--brand);font-weight:600}
 
 /* ---------- property grid ---------- */
@@ -121,9 +144,6 @@ img.zoomable:hover{filter:brightness(1.04)}
 .folder{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:14px;padding:18px;background:#fff}
 .folder .ct{color:var(--muted);font-size:14px}
 .note{background:#fff;border:1px dashed var(--line);border-radius:12px;padding:16px;color:var(--muted);font-size:13px;margin-top:16px;max-width:760px}
-.btn{background:var(--brand);color:#fff;border:none;border-radius:12px;padding:13px 20px;font:inherit;font-weight:600;cursor:pointer}
-.btn:hover{background:var(--brand-dark)}
-.btn.alt{background:#fff;color:var(--ink);border:1px solid var(--line)}
 
 /* ---------- login ---------- */
 .auth{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
@@ -142,8 +162,7 @@ img.zoomable:hover{filter:brightness(1.04)}
 .chatwrap{display:flex;height:calc(100vh - 62px)}
 .convlist{width:250px;flex:0 0 250px;border-right:1px solid var(--line);background:#fff;
   padding:14px 12px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
-.newchat{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-weight:600;color:var(--brand);text-align:center;margin-bottom:8px}
-.newchat:hover{background:#eaf0ff}
+.newchat{justify-content:center;margin-bottom:8px}
 .conv{padding:9px 11px;border-radius:9px;color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .conv:hover{background:#f4f6fb;color:var(--ink)}
 .conv.on{background:#eaf0ff;color:var(--brand);font-weight:600}
@@ -159,15 +178,11 @@ img.zoomable:hover{filter:brightness(1.04)}
 .typing{color:var(--muted)}
 .composer{display:flex;gap:10px;padding:16px 8%;border-top:1px solid var(--line);background:#fff}
 .composer input{flex:1;border:1px solid var(--line);border-radius:12px;padding:13px 16px;font:inherit;background:#f7f9fc}
-.composer button{background:var(--brand);color:#fff;border:none;border-radius:12px;padding:0 22px;font:inherit;font-weight:600;cursor:pointer}
-.composer button:hover{background:var(--brand-dark)}
 .empty{margin:auto;text-align:center;color:var(--muted);max-width:520px}
 .empty .orb{width:56px;height:56px;border-radius:50%;background:var(--brand);color:#fff;font-size:26px;
   display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
 .empty h2{color:var(--ink);font-size:22px;margin-bottom:6px}
 .suggest{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:20px}
-.suggest button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:10px 16px;font:inherit;font-size:13px;color:var(--ink);cursor:pointer}
-.suggest button:hover{border-color:var(--brand);color:var(--brand)}
 
 /* ---------- responsive ---------- */
 @media(max-width:900px){
@@ -252,14 +267,8 @@ svg .barlabel{fill:var(--ink);font-size:13px;font-weight:600;font-variant-numeri
   padding:12px 15px;font-size:14.5px;line-height:1.55}
 .lcmsg .cot{max-width:100%}
 .lcsuggest{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 10px}
-.lcsuggest button{background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 13px;
-  font:inherit;font-size:13px;color:var(--ink);cursor:pointer}
-.lcsuggest button:hover{border-color:var(--brand);color:var(--brand)}
 .lcform{display:flex;gap:10px}
 .lcform input{flex:1;border:1px solid var(--line);border-radius:12px;padding:12px 15px;font:inherit;background:#f7f9fc}
-.lcform button{background:var(--brand);color:#fff;border:none;border-radius:12px;padding:0 22px;font:inherit;
-  font-weight:600;cursor:pointer}
-.lcform button:hover{background:var(--brand-dark)}
 
 /* ---------- header typeahead ---------- */
 .search{position:relative}
