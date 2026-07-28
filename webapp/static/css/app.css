@@ -295,17 +295,73 @@ svg .cmpn{fill:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .movelegend .ml i{width:11px;height:11px;border-radius:3px}
 
 @media(max-width:900px){.twocol{grid-template-columns:1fr}}
+/* hamburger + backdrop exist only on small screens */
+.navtoggle{display:none;background:#fff;border:1px solid var(--line);border-radius:11px;width:40px;height:40px;
+  align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}
+.navtoggle span{display:block;width:17px;height:2px;background:var(--ink);border-radius:2px;position:relative}
+.navtoggle span::before,.navtoggle span::after{content:"";position:absolute;left:0;width:17px;height:2px;
+  background:var(--ink);border-radius:2px}
+.navtoggle span::before{top:-5px}.navtoggle span::after{top:5px}
+.backdrop{display:none;position:fixed;inset:0;background:rgba(11,27,58,.45);z-index:25;
+  opacity:0;transition:opacity .18s ease}
+
 @media(max-width:760px){
   :root{--sidebar:0px}
-  .sidebar{position:static;width:100%;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;
-    inset:auto;padding:12px 14px;gap:4px;overflow-x:auto}
-  .sidebar .brand{padding:4px 10px 4px 4px}
+  /* The shell is a row on desktop. Left as a row on a phone the sidebar stays a flex
+     ITEM, collapsing to a ~29px sliver that shoves every page off-centre. On a phone the
+     nav becomes an off-canvas LEFT DRAWER instead, so the content owns the full width. */
+  .app{flex-direction:column}
+  .sidebar{position:fixed;inset:0 auto 0 0;height:100dvh;width:min(78vw,296px);flex:0 0 auto;
+    flex-direction:column;padding:18px 14px;gap:6px;z-index:30;
+    transform:translateX(-100%);transition:transform .22s ease;box-shadow:0 0 40px rgba(11,27,58,.18)}
+  .app.nav-open .sidebar{transform:none}
+  .app.nav-open .backdrop{display:block;opacity:1}
+  .sidebar .brand{padding:6px 8px 16px}
   .sidebar .brand img{height:22px}
-  .sidebar nav{flex-direction:row;gap:2px;flex:1;overflow-x:auto}
-  .sidebar nav a{padding:8px 12px;white-space:nowrap}
-  .sidebar nav a span:not(.ic){display:none}
-  .sidebar .foot{display:none}
-  .content{margin-left:0}
-  .header{padding:12px 16px}
-  .main{padding:18px 16px 48px}
+  .sidebar nav{flex-direction:column;gap:2px}
+  .sidebar nav a{padding:12px;font-size:16px}          /* labels stay visible in the drawer */
+  .sidebar .foot{display:block}
+  .navtoggle{display:flex}
+  .content{margin-left:0;width:100%}
+  .header{padding:12px 14px;gap:10px}
+  .header .search{flex:1 1 auto;max-width:none;min-width:0}   /* fills the bar, not left-hugging */
+  .header .spacer{display:none}
+  .header .acct span:not(.avatar){display:none}
+  .main{padding:18px 16px 48px;width:100%;max-width:100%;margin-inline:auto}
+
+  /* nothing is allowed to push the page sideways: wide content scrolls inside its own
+     box, everything else wraps */
+  .kv{grid-template-columns:repeat(2,1fr)}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+  .cmprow{grid-template-columns:1fr}
+  .header .search{max-width:none}
+  .lcsuggest button{max-width:100%;white-space:normal;text-align:left}
+  .lcmsg.user{max-width:86%}
+  .cot,.lcmsg.assistant .cot{max-width:100%}
+  .lightbox{padding:14px}
+  .lightbox img{max-width:94vw;max-height:74vh}
+
+  /* chat is a two-pane desktop layout; on a phone the thread takes the screen and the
+     conversation list collapses to a scrollable strip above it */
+  .chatwrap{flex-direction:column;height:calc(100dvh - 62px)}
+  .convlist{width:100%;flex:0 0 auto;border-right:none;border-bottom:1px solid var(--line);
+    flex-direction:row;gap:8px;overflow-x:auto;padding:10px 12px;align-items:center}
+  .convlist .newchat{flex:0 0 auto;margin:0}
+  .convlist .conv{flex:0 0 auto;max-width:190px}
+  .thread{padding:18px 14px}
+  .composer{padding:12px 14px}
+  .composer button{padding:0 16px}
+  .msg,.msg .bubble,.cot{max-width:100%}
 }
+
+/* grid and flex children default to min-width:auto and refuse to shrink below their
+   content, which is what let a wide table widen the whole document instead of scrolling
+   inside its own box */
+.twocol>*,.chatwrap>*,.tablewrap{min-width:0}
+
+/* wide-by-nature content scrolls in place rather than widening the document */
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tablewrap .comps{min-width:520px}
+.legend{flex-wrap:wrap}
+.charthead{align-items:flex-start}
+.cotsteps .cd,.sg .sgl,.sg .sgs{overflow-wrap:anywhere}

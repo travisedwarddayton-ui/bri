@@ -8,8 +8,9 @@
 </head>
 {% if active %}
 <body>
-<div class="app">
-  <aside class="sidebar">
+<div class="app" id="app">
+  <div class="backdrop" id="backdrop"></div>
+  <aside class="sidebar" id="sidebar">
     <a class="brand" href="/sourcing"><img src="/static/img/logo.png" alt="BRI"></a>
     <nav>
       {% for key,label,ic in NAV %}
@@ -19,6 +20,8 @@
   </aside>
   <div class="content">
     <header class="header">
+      <button class="navtoggle" id="navtoggle" type="button" aria-label="Open navigation"
+              aria-controls="sidebar" aria-expanded="false"><span></span></button>
       <form class="search" method="get" action="/sourcing" autocomplete="off" role="search">
         <input id="sq" name="q" value="{{ request.args.get('q','') }}" role="combobox" aria-expanded="false"
                aria-controls="sugg" aria-autocomplete="list"
@@ -32,6 +35,24 @@
   </div>
 </div>
 <script>
+// Mobile left drawer. The nav is the same markup as the desktop sidebar, slid off-canvas
+// by CSS, so there is one navigation to maintain rather than a phone-only copy.
+(function(){
+  var app=document.getElementById('app'), btn=document.getElementById('navtoggle'),
+      bd=document.getElementById('backdrop'), sb=document.getElementById('sidebar');
+  if(!app||!btn) return;
+  function set(open){
+    app.classList.toggle('nav-open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    document.body.style.overflow = open ? 'hidden' : '';
+  }
+  btn.addEventListener('click', function(){ set(!app.classList.contains('nav-open')); });
+  bd.addEventListener('click', function(){ set(false); });
+  sb.addEventListener('click', function(e){ if(e.target.closest('a')) set(false); });
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape') set(false); });
+  addEventListener('resize', function(){ if(innerWidth>760) set(false); });
+})();
+
 // Header typeahead. Every row comes from /api/suggest, which reads listings_fact live —
 // no static gazetteer. Where a hit goes depends on the page you are on: on the ACM page a
 // postcode is the unit of analysis, everywhere else it is a stock filter.
