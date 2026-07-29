@@ -352,6 +352,27 @@ svg .barlabel{fill:var(--ink);font-size:13px;font-weight:600;font-variant-numeri
 .conf-verdict.high{background:#e7f7f0;color:#0b7a52}
 .conf-verdict.medium{background:#fff6e6;color:#9a6a00}
 .conf-verdict.low{background:#fdeaea;color:#b02525}
+/* ---------- per-listing analyst ----------
+   Restored: a scripted deletion of the reasoning-panel rules cut from its header to the
+   next one and swallowed this block with it, leaving the ask box as a bare browser input.
+   Button and pill geometry are NOT redeclared here; they come from the control system. */
+.listingchat{margin-top:22px}
+.lcthread{display:flex;flex-direction:column;gap:14px;max-height:520px;overflow-y:auto;padding:4px 2px 8px}
+.lcempty{color:var(--muted);font-size:13.5px;line-height:1.6;background:#fbfcfe;border:1px dashed var(--line);
+  border-radius:12px;padding:14px}
+.lcmsg{display:flex;flex-direction:column;max-width:88%}
+.lcmsg.user{align-self:flex-end;background:var(--brand);color:#fff;border-radius:14px;
+  border-bottom-right-radius:5px;padding:10px 14px;font-size:14px;max-width:74%}
+.lcmsg.assistant{align-self:flex-start;width:100%}
+.lcbubble{background:#fff;border:1px solid var(--line);border-radius:14px;border-bottom-left-radius:5px;
+  padding:12px 15px;font-size:14.5px;line-height:1.55}
+.lcsuggest{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 10px}
+.lcform{display:flex;gap:10px;align-items:stretch}
+.lcform input{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;padding:12px 15px;
+  font:inherit;font-size:15px;background:#f7f9fc;color:var(--ink)}
+.lcform input::placeholder{color:var(--muted)}
+.lcform input:focus-visible{outline:2px solid var(--brand);outline-offset:1px;background:#fff}
+
 /* ---------- header typeahead ---------- */
 .search{position:relative}
 .suggest-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#fff;border:1px solid var(--line);
