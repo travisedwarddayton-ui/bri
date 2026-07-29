@@ -1743,7 +1743,15 @@ def map_properties(barri=None, postcode=None, transaction="sale", limit=300):
         lf = lf[lf.codi_barri == int(barri)]
     if postcode:
         lf = lf[lf.postcode == postcode]
-    lf = lf.sort_values("current_price", ascending=False).head(limit)
+    # Ordered the way the grid is: verdict first, then score. A panel that opens on a barri
+    # and lists its most expensive stock answers a shopper's question, not an investor's.
+    scores = investment_scores()
+    rank = {"good": 0, "mid": 1, "bad": 2}
+    lf = lf.assign(
+        _v=lf.property_key.map(lambda k: rank.get((scores.get(k) or {}).get("v_band"), 3)),
+        _s=lf.property_key.map(lambda k: (scores.get(k) or {}).get("score", -1)))
+    lf = lf.sort_values(["_v", "_s", "current_price"],
+                        ascending=[True, False, False]).head(limit)
 
     def where(r):
         st = str(r.street).strip() if pd.notna(r.street) else ""
@@ -1754,8 +1762,14 @@ def map_properties(barri=None, postcode=None, transaction="sale", limit=300):
 
     out = []
     for _, r in lf.iterrows():
+        inv = scores.get(r.property_key) or {}
         out.append(dict(
             id=r.property_key, lat=round(float(r.lat), 6), lon=round(float(r.lon), 6),
+            # the verdict travels with the pin: colour and words come from the same rule
+            # the grid uses, so the map cannot disagree with the list about what is good
+            v_band=inv.get("v_band"), v_label=inv.get("v_label"), v_why=inv.get("v_why"),
+            score=inv.get("score"), disc_abs=inv.get("disc_abs"), disc_dir=inv.get("disc_dir"),
+            months=inv.get("months"),
             precision=r.geo_precision or "none",
             exact=bool(r.geo_precision in ("street", "street_number")),
             price=int(r.current_price) if pd.notna(r.current_price) else 0,

@@ -52,12 +52,7 @@
     register can see: <b>{{ '{:,}'.format(ced.in_process) }}</b> applications still in process, and
     <b>{{ '{:,}'.format(ced.expiring_12m) }}</b> grants expiring within twelve months, each an owner who
     must renew before they can legally sell or let. Both lines count dwellings per year in the same city,
-    so they share one axis. The newest year is partial and is excluded from the fitted trend.
-    <br><br>The <b>energy certificate</b> is a different instrument and is not this line: it is required to
-    <em>advertise</em> rather than to complete, and it states sale or rent, so it leads listings instead of
-    deeds and is used on the heat map and in the agent. Last 90 days it carried
-    <b>{{ '{:,}'.format(pipeline.sale90) }}</b> sale-intent filings
-    ({{ '%+.1f'|format(pipeline.sale_delta) }}% against the prior 90 days).</div>
+    so they share one axis. The newest year is partial and is excluded from the fitted trend.</div>
 </div>
 
 <div class="twocol">
@@ -125,8 +120,6 @@
 </div>
 {% endif %}
 
-<div class="note">Every figure above reads live from LanceDB in the Deathstar-Lakehouse (Bartholdi tenant),
-keyed through re_dim_geography. Sources are tagged per metric.</div>
 
 <script>
 document.querySelectorAll('.line-card').forEach(function(card){

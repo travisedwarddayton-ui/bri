@@ -123,6 +123,17 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
 .mpfacts{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mpcut{color:var(--down);font-weight:600}
 .mpempty{padding:16px;color:var(--muted);font-size:13px}
+/* the verdict travels onto the map: same rule, same words, same three colours */
+.mpv{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;font-size:11px;
+  font-weight:700;border-radius:6px;padding:2px 7px;margin-bottom:3px;
+  color:var(--st-fg);background:var(--st-bg);border:1px solid var(--st-br)}
+.mpv i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.mpv em{font-style:normal;font-weight:500;opacity:.8}
+.mpv.b-none{--st-fg:#66748f;--st-bg:#f4f6fb;--st-br:#e7ebf3}
+.mpkey{display:flex;gap:12px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--line);
+  font-size:11px;color:var(--muted)}
+.mpkey span{display:inline-flex;align-items:center;gap:5px}
+.mpkey i{width:9px;height:9px;border-radius:50%;background:var(--st-fg);flex:0 0 auto}
 .mpall{margin:10px;justify-content:center}
 .lg-short{display:none}
 @media(max-width:760px){

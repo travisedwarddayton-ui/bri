@@ -39,6 +39,11 @@
       <div><b id="mptitle"></b><span class="mpsub" id="mpsub"></span></div>
       <button type="button" class="mpclose" id="mpclose" aria-label="Close">✕</button>
     </div>
+    <div class="mpkey">
+      <span class="b-good"><i></i>Investigate</span>
+      <span class="b-mid"><i></i>Check why</span>
+      <span class="b-bad"><i></i>Pass</span>
+    </div>
     <div class="mplist" id="mplist"></div>
     <a class="pill-ctl mpall" id="mpall" href="#">Open all in Sourcing</a>
   </aside>
@@ -143,22 +148,32 @@ its listings.</div>
     document.getElementById('mplist').innerHTML = d.properties.length
       ? d.properties.map(p=>'<a class="mpitem" href="/property/'+p.id+'">'+
           (p.photo?'<img loading="lazy" src="/img/'+p.id+'/0.jpg" alt="">':'<span class="mpnoimg"></span>')+
-          '<span class="mpmeta"><b>'+money(p.price)+'</b>'+
+          '<span class="mpmeta">'+
+          (p.v_band?'<span class="mpv b-'+p.v_band+'" title="'+(p.v_why||'')+'"><i></i>'+p.v_label+
+                    '<em>'+p.disc_abs+'% '+p.disc_dir+' peers</em></span>':
+                    '<span class="mpv b-none">Not scored<em>no peer group</em></span>')+
+          '<b>'+money(p.price)+'</b>'+
           '<span class="mpwhere">'+p.where+'</span>'+
           '<span class="mpfacts">'+(p.rooms?p.rooms+' bed · ':'')+(p.m2?p.m2+' m² · ':'')+
           (p.ppm2?money(p.ppm2)+'/m²':'')+'</span>'+
           '<span class="mpfacts">'+p.type+(p.dom?' · '+p.dom+'d':'')+
-          (p.cut?' · <span class="mpcut">▼ '+p.cut+' cut'+(p.cut>1?'s':'')+'</span>':'')+
+          (p.months?' · '+p.months+'mo exit':'')+
+          (p.cut?' · <span class="mpcut">▼ '+p.cut+'</span>':'')+
           (p.tenanted?' · tenanted':'')+'</span></span></a>').join('')
       : '<div class="mpempty">No listing here carries a usable coordinate yet.</div>';
 
+    // Pins carry the VERDICT, not the price band. On an investor's map the question is
+    // "which of these is worth a viewing", and colouring by EUR/m2 answered "which is dear".
+    const VC={good:'#0b7a52', mid:'#c98500', bad:'#c0392b'};
     const marks=d.properties.filter(p=>p.lat&&p.lon).map(p=>{
-      const col=cuts?colorFor(p.ppm2||0,cuts):'#1B54EB';
+      const col=VC[p.v_band]||'#9aa5b8';
       // hollow = the address only resolved to district level, so the point is indicative
-      const m=L.circleMarker([p.lat,p.lon],{radius:p.exact?6:5,weight:p.exact?1.5:1.5,
+      const m=L.circleMarker([p.lat,p.lon],{radius:p.v_band==='good'?8:6,weight:1.6,
         color:p.exact?'#fff':'#0B1B3A', fillColor:p.exact?col:'#fff',
         fillOpacity:p.exact?.95:.55, dashArray:p.exact?null:'2 2'});
-      m.bindTooltip('<b>'+money(p.price)+'</b> · '+money(p.ppm2)+'/m²<br>'+p.where+
+      m.bindTooltip((p.v_label?'<b style="color:'+col+'">'+p.v_label+'</b> · ':'')+
+        '<b>'+money(p.price)+'</b> · '+money(p.ppm2)+'/m²<br>'+p.where+
+        (p.v_why?'<br><span class="tsub">'+p.v_why+'</span>':'')+
         '<br><span class="tsub">'+(p.exact?'street-level position':'approximate: address resolved to district only')+
         '</span>',{sticky:true});
       m.on('click',()=>location.href='/property/'+p.id);

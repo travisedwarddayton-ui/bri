@@ -293,7 +293,7 @@ def market():
                       for r in lead_rows], W=760, pl=230, pr=64) if lead_rows else None
     mombar = barchart([(d, v) for d, v in mom], pl=168, signed=True)
     return render_template("market.html", active="market", kpis=kpis, line=line,
-                           stock=stock, mombar=mombar, s3=S3, pipeline=data.demand_pipeline(),
+                           stock=stock, mombar=mombar, s3=S3,
                            ced=data.cedula_pipeline(), absorb=absorb, leads=leads,
                            absorb_city=ac, lead_rows=lead_rows,
                            seq=SEQ, good=GOOD, bad=BAD, s1=S1)
