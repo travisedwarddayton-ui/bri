@@ -1315,7 +1315,7 @@ def investment_scores():
             cuts=int(r.price_cut_count) if pd.notna(r.price_cut_count) else 0,
             dom=dom, barri_dom=bdom,
             dom_x=round(dom_x, 1) if dom_x else None,
-            # ONE reserve per property in the whole app. It used to be recomputed on the
+            # ONE comparable value per property in the whole app. It used to be recomputed on the
             # property page from a slightly different peer set (+/-25% size rather than the
             # size band), which is exactly the divergence that produced two listing counts
             # and two transaction totals earlier in this build.
@@ -1325,7 +1325,7 @@ def investment_scores():
                           if (r.months is not None and pd.notna(r.months) and r.months > 6)
                           else "peer median"),
             # multiply the ROUNDED anchor, because that is the number the page prints beside
-            # it: "83 m2 x EUR 6,310/m2" has to equal the reserve or the reader can catch the
+            # it: "83 m2 x EUR 6,310/m2" has to equal it, or the reader can catch the
             # app out with a pocket calculator
             reserve=int(round(int(r.peer_p25 if (r.months is not None and pd.notna(r.months)
                                                  and r.months > 6) else r.peer_med)
@@ -1398,8 +1398,10 @@ def competition_set(pk, size_tol=0.25):
 
 """The decision, not the score.
 
-An investor never decides "77 out of 100". They pass, they view, or they bid at a number.
-So this terminates in one of those three with a reserve price attached, and every step has
+An investor never decides "77 out of 100". They pass, they view, or they offer a number.
+This is private treaty, not auction: there is no reserve, no bidding and no auctioneer, so
+the number is what comparable stock supports and an offer is made against it.
+So this terminates in one of those three with a comparable value attached, and every step has
 to earn its place by changing that number.
 
   1 comparable value   the tightest grain that still has evidence
@@ -1699,8 +1701,8 @@ def investment_decision(pk):
     gap_pct = round(gap / p["price"] * 100, 1)
 
     if comp["vs_dir"] == "below" and comp["vs_abs"] >= 10 and not slow:
-        decision, why = "Bid", (f"already {comp['vs_abs']}% below comparable stock with a "
-                                f"{months:.0f}-month exit")
+        decision, why = "Offer", (f"already {comp['vs_abs']}% below comparable stock with a "
+                                  f"{months:.0f}-month exit")
     elif comp["vs_dir"] == "below" and comp["vs_abs"] >= 10:
         decision, why = "Investigate", (f"{comp['vs_abs']}% below peers, but the barri needs "
                                         f"{months:.0f} months to clear, so the discount is "
@@ -1818,14 +1820,15 @@ def listing_context(pk):
     if dec:
         L.append(
             f"\nTHE DECISION THIS PAGE ALREADY SHOWS — quote these figures, do not derive your "
-            f"own: verdict {dec['decision'].upper()} because {dec['why']}. Reserve EUR "
+            f"own: verdict {dec['decision'].upper()} because {dec['why']}. Comparable value EUR "
             f"{dec['reserve']:,}, which is {dec['m2']} m2 x EUR {dec['anchor_ppm2']:,}/m2 taken "
             f"from the {dec['anchor_basis']}. Against an ask of EUR {dec['ask']:,} that is a "
             f"{dec['gap_pct']:+.1f}% move, EUR {abs(dec['gap']):,} "
-            f"{'below the ask' if dec['gap'] < 0 else 'of headroom'}. If asked what to bid, the "
-            f"answer is the reserve; if asked whether to buy, the answer is the verdict. Never "
+            f"{'below the ask' if dec['gap'] < 0 else 'above the ask'}. This is a private-treaty "
+            f"market: never say bid, reserve or auction. If asked what to offer, the answer is "
+            f"the comparable value; if asked whether to buy, the answer is the verdict. Never "
             f"compute a different figure from the comparables below — they are the WORKING, and "
-            f"the reserve is the CONCLUSION.")
+            f"the comparable value is the CONCLUSION.")
 
     # who this listing actually loses to, and how fast its barri clears
     comp = competition_set(pk)

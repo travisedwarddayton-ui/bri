@@ -165,7 +165,7 @@ def test_decision_reserve():
     check("gap = reserve - ask", d["gap"], d["reserve"] - d["ask"])
     check("slow barri uses the quartile anchor",
           d["anchor_basis"], "cheapest quarter of peers" if d["slow"] else "peer median")
-    check("decision is one of three", d["decision"] in ("Bid", "Investigate", "Pass"), True)
+    check("decision is one of three", d["decision"] in ("Offer", "Investigate", "Pass"), True)
 
 
 def test_no_fabricated_price_history():
@@ -293,7 +293,7 @@ def test_decision_across_all_three_outcomes():
         seen[d["decision"]] = (pk, d)
         if len(seen) == 3:
             break
-    check("all three outcomes occur in real stock", sorted(seen), ["Bid", "Investigate", "Pass"])
+    check("all three outcomes occur in real stock", sorted(seen), ["Investigate", "Offer", "Pass"])
     for name, (pk, d) in seen.items():
         c = data.competition_set(pk)
         check(f"{name}: reserve = anchor × m²", d["reserve"], int(d["anchor_ppm2"] * d["m2"]), tol=1)
@@ -303,7 +303,7 @@ def test_decision_across_all_three_outcomes():
         if name == "Pass":
             check("Pass only when at or above peers, or thin discount",
                   c["vs_dir"] == "above" or c["vs_abs"] < 10, True)
-        if name == "Bid":
+        if name == "Offer":
             check("Bid only when clearly below peers and the exit is not slow",
                   c["vs_dir"] == "below" and c["vs_abs"] >= 10 and not d["slow"], True)
         checked += 1

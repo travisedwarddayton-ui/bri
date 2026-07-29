@@ -4,8 +4,9 @@
 <a class="back" href="/sourcing">← Back to sourcing</a>
 
 {% if dec %}
-<!-- The decision, and the number you would bid. An investor never decides "77 out of 100". -->
-<div class="decide b-{{ 'good' if dec.decision=='Bid' else ('mid' if dec.decision=='Investigate' else 'bad') }}">
+<!-- The decision, and the number to offer against. Private treaty, so there is no
+     reserve and nobody is bidding: this is what comparable stock supports. -->
+<div class="decide b-{{ 'good' if dec.decision=='Offer' else ('mid' if dec.decision=='Investigate' else 'bad') }}">
   <div class="dhead">
     <span class="ddot"></span>
     <b class="dverdict">{{dec.decision}}</b>
@@ -14,15 +15,17 @@
   <div class="dnums">
     <div class="dnum"><span class="dl">Asking</span><b>{{ money(dec.ask,'EUR') }}</b>
       <span class="ds">€{{ '{:,}'.format(p.ppm2) }}/m²</span></div>
-    <div class="dnum"><span class="dl">Reserve</span><b>{{ money(dec.reserve,'EUR') }}</b>
+    <div class="dnum"><span class="dl">Comparable value</span><b>{{ money(dec.reserve,'EUR') }}</b>
       <span class="ds">{{dec.m2}} m² × €{{ '{:,}'.format(dec.anchor_ppm2) }}/m² · {{dec.anchor_basis}}</span></div>
-    <div class="dnum"><span class="dl">Move required</span>
+    <div class="dnum"><span class="dl">Gap to comparable</span>
       <b class="{{ 'neg' if dec.gap < 0 else 'pos' }}">{{ '%+.0f'|format(dec.gap_pct) }}%</b>
-      <span class="ds">{{ money(dec.gap|abs,'EUR') }} {{ 'below the ask' if dec.gap < 0 else 'of headroom' }}</span></div>
+      <span class="ds">{{ money(dec.gap|abs,'EUR') }} {{ 'below the ask' if dec.gap < 0 else 'above the ask' }}</span></div>
     {% if dec.months %}<div class="dnum"><span class="dl">Exit</span><b>{{ '%.1f'|format(dec.months) }} mo</b>
       <span class="ds">{{ 'slow, so the anchor is the quartile' if dec.slow else 'inventory in this barri' }}</span></div>{% endif %}
   </div>
-  <div class="dnote">The reserve is comparable evidence only. It carries no yield and no return:
+  <div class="dnote">The comparable value is evidence, not a price to pay. It is what similar
+    stock is ASKING, so it is a negotiating anchor in a private-treaty market, never a reserve
+    and never a bid. It carries no yield and no return:
     rent is not sourced, closing prices are not sourced, and condition is not visible. Treat it as
     the level the market already supports, then diligence decides the rest.</div>
 </div>

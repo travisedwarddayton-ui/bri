@@ -152,7 +152,7 @@ its listings.</div>
           (p.v_band?'<span class="mpv b-'+p.v_band+'" title="'+(p.v_why||'')+'"><i></i>'+p.v_label+
                     '<em>'+p.disc_abs+'% '+p.disc_dir+' peers</em></span>':
                     '<span class="mpv b-none">Not scored<em>no peer group</em></span>')+
-          '<b>'+money(p.price)+(p.reserve?'<span class="mpres" title="'+p.anchor_basis+'">reserve '+money(p.reserve)+
+          '<b>'+money(p.price)+(p.reserve?'<span class="mpres" title="'+p.anchor_basis+'">comparable '+money(p.reserve)+
              ' · '+(p.move_pct>0?'+':'')+Math.round(p.move_pct)+'%</span>':'')+'</b>'+
           '<span class="mpwhere">'+p.where+'</span>'+
           '<span class="mpfacts">'+(p.rooms?p.rooms+' bed · ':'')+(p.m2?p.m2+' m² · ':'')+
