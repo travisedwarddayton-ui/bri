@@ -52,6 +52,7 @@
     <line class="axisline" x1="52" x2="{{dist.W-18}}" y1="{{dist.plot_bot}}" y2="{{dist.plot_bot}}"/>
     {% for t in dist.xticks %}<text class="axis" x="{{t.x}}" y="{{dist.H-9}}" text-anchor="{{t.anchor}}">{{t.label}}</text>{% endfor %}
   </svg>
+  {% if an and an.dist %}<div class="implic">{{an.dist}}</div>{% endif %}
 </div>
 
 <div class="twocol">
@@ -75,6 +76,7 @@
       <text class="barlabel" x="{{types.x1+10}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
+    {% if an and an.type %}<div class="implic">{{an.type}}</div>{% endif %}
     <div class="note sm">Dot is the median, bar is the 95% interval, so a wide bar means the
       market has not told us much. Intervals resample <b>locations</b>, not listings, because two
       portals carrying one flat are not two pieces of evidence. Asking prices, not sale prices.
@@ -103,6 +105,7 @@
       <text class="barlabel" x="{{streets.x1+10}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
+    {% if an and an.street %}<div class="implic">{{an.street}}</div>{% endif %}
     <div class="note sm">A street needs {{ '8' }} listings across 5 distinct locations before it is
       drawn at all, which is why few streets qualify: portals publish the street on part of the
       stock only, and one building can supply most of a street's listings.
@@ -149,6 +152,7 @@
       </svg>
     </div>
     {% endif %}
+    {% if an and an.tenancy %}<div class="implic" style="flex:1 1 100%">{{an.tenancy}}</div>{% endif %}
     <div class="cmpread">
       <div class="bignum">{{ch.tenancy.discount_pct}}%</div>
       <div class="bigsub">asking-price gap on tenanted stock, citywide</div>

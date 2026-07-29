@@ -1403,6 +1403,67 @@ _DILIGENCE_ALWAYS = [
 ]
 
 
+def acm_notes(postcode="08002"):
+    """What each ACM chart implies for someone deciding at this postcode.
+
+    The captions already explain the method — why the interval is a cluster bootstrap, why
+    a street needs 5 distinct locations. What was missing is the reading. At postcode grain
+    the useful reading is not "what is it worth" (the KPI answers that) but HOW MUCH THE
+    EVIDENCE CAN BEAR: a wide interval is a negotiating fact, not a footnote, because it
+    says the market itself has not settled on a price here.
+    """
+    ch = acm_charts(postcode)
+    v = acm_valuation(postcode)
+    if not ch or not v:
+        return None
+    n = {}
+
+    vals = ch["dist"]["values"]
+    if vals:
+        s = pd.Series(vals)
+        p25, p75 = int(s.quantile(.25)), int(s.quantile(.75))
+        spread = (p75 / p25 - 1) * 100
+        n["dist"] = (
+            f"Half the stock here asks between €{p25:,} and €{p75:,}/m², a spread of "
+            f"{spread:.0f}%. The valuation uses that middle 50%, so the wider this band the "
+            f"less any single asking price tells you — and the more room there is to argue.")
+
+    ci = ch.get("type_ci") or []
+    if ci:
+        widest = max(ci, key=lambda r: r["width_pct"])
+        tightest = min(ci, key=lambda r: r["width_pct"])
+        n["type"] = (
+            f"{tightest['label']} is the best-evidenced type here (±{tightest['width_pct']:.0f}% "
+            f"across {tightest['blocks']} locations), {widest['label']} the weakest "
+            f"(±{widest['width_pct']:.0f}%). Treat a {widest['label']} quote as a starting "
+            f"point, not a benchmark.")
+        thin = ch.get("type_thin") or []
+        if thin:
+            n["type"] += (f" {len(thin)} more type{'s' if len(thin) > 1 else ''} had listings "
+                          f"but too few independent locations to quote.")
+
+    sci = ch.get("street_ci") or []
+    if sci:
+        best = min(sci, key=lambda r: r["width_pct"])
+        n["street"] = (
+            f"{len(sci)} street{'s' if len(sci) != 1 else ''} clear the evidence floor here. "
+            f"{best['label']} is the firmest at €{best['median']:,}/m² (±{best['width_pct']:.0f}%). "
+            f"Street medians move a lot on little evidence, which is why most are not drawn.")
+    elif ch.get("street_thin"):
+        n["street"] = (f"No street here clears the floor: {len(ch['street_thin'])} had listings "
+                       f"but not enough distinct locations. Street-level pricing at this "
+                       f"postcode is not yet evidence, it is anecdote.")
+
+    t = ch.get("tenancy") or {}
+    if t.get("discount_pct") and t.get("city_tenanted"):
+        n["tenancy"] = (
+            f"Tenanted stock asks {abs(t['discount_pct'])}% less citywide and sits "
+            f"{abs(t['dom_gap'])} days longer. That gap is the price of the tenant: the "
+            f"contract, its date and whether it falls under the cap decide whether the "
+            f"discount is compensation or a bargain.")
+    return n
+
+
 def chart_notes(pk):
     """One line per chart saying what it means FOR THIS PROPERTY.
 

@@ -485,6 +485,7 @@ def valuation():
         if ten and vac and ten["dom"] and vac["dom"] else None
     return render_template("valuation.html", here=here, active="valuation", v=v, ch=ch,
                            postcodes=data.acm_postcodes(), dist=dist, types=types,
+                           an=data.acm_notes(pc),
                            streets=streets, evo=evo, ten_ppm2=ten_ppm2, ten_dom=ten_dom,
                            seq=SEQ, s1=S1, s2=S2, good=GOOD, bad=BAD)
 

@@ -14,6 +14,8 @@ import os
 import sys
 import traceback
 
+import re
+
 import lance
 import pandas as pd
 
@@ -305,6 +307,84 @@ def test_decision_across_all_three_outcomes():
                   c["vs_dir"] == "below" and c["vs_abs"] >= 10 and not d["slow"], True)
         checked += 1
     check("verified every outcome found", checked, len(seen))
+
+
+# ---------------------------------------------------------------- grid ordering
+def test_opportunity_sort_leads_with_good():
+    """Regression. A grid headed "best investment opportunity" once led with amber:
+    34 of the top 40 by score said "Check why", because the score's pressure term
+    rewarded the same staleness the verdict warns about. Ordering is verdict first,
+    score within it, and page 1 must therefore be the best verdict available."""
+    print("\nSourcing · opportunity ordering")
+    items, pg = data.listings(limit=24, sort="opportunity")
+    bands = [i["inv"]["v_band"] for i in items if i.get("inv")]
+    rank = {"good": 0, "mid": 1, "bad": 2}
+    check("page 1 carries verdicts", len(bands), 24)
+    check("page 1 is the best verdict in the market", set(bands), {"good"})
+    check("verdict rank never improves down the page",
+          all(rank[a] <= rank[b] for a, b in zip(bands, bands[1:])), True)
+    scores = [i["inv"]["score"] for i in items if i.get("inv")]
+    check("score is non-increasing inside one verdict band",
+          all(a >= b - 0.05 for a, b in zip(scores, scores[1:])), True)
+    # and the tail must be the unscored stock, not silently dropped
+    last, _ = data.listings(limit=24, page=pg["pages"], sort="opportunity")
+    check("unscored stock sorts last, not out", any(i.get("inv") is None for i in last), True)
+
+
+def test_pressure_term_stops_paying_at_2x():
+    """The fix behind that regression: seller pressure must stop rewarding staleness
+    beyond twice the barri's median, or the ranking fights the verdict again."""
+    print("\nSourcing · pressure term is capped")
+    s = data.investment_scores()
+    stale = [v for v in s.values() if v.get("dom_x") and v["dom_x"] >= 4 and v["cuts"] == 0]
+    mid = [v for v in s.values() if v.get("dom_x") and 1.9 <= v["dom_x"] <= 2.1 and v["cuts"] == 0]
+    if stale and mid:
+        check("4x-stale scores no higher on pressure than 2x-stale",
+              max(v["parts"]["pressure"] for v in stale)
+              <= max(v["parts"]["pressure"] for v in mid) + 0.001, True)
+    else:
+        print("  skip  not enough uncut listings at both staleness levels")
+
+
+# ---------------------------------------------------------------- ACM implications
+def test_acm_notes_match_their_charts():
+    """The ACM sentences must quote the same numbers the charts are drawn from."""
+    print("\nACM · implication lines")
+    pc = "08002"
+    n = data.acm_notes(pc)
+    ch = data.acm_charts(pc)
+    s = pd.Series(ch["dist"]["values"])
+    check("dist line quotes the real quartiles",
+          f"{int(s.quantile(.25)):,}" in n["dist"] and f"{int(s.quantile(.75)):,}" in n["dist"], True)
+    ci = ch["type_ci"]
+    widest = max(ci, key=lambda r: r["width_pct"])
+    tightest = min(ci, key=lambda r: r["width_pct"])
+    check("type line names the widest interval", widest["label"] in n["type"], True)
+    check("type line names the tightest interval", tightest["label"] in n["type"], True)
+    check("type line counts the thin groups honestly",
+          (f"{len(ch['type_thin'])} more type" in n["type"]) if ch["type_thin"] else True, True)
+    if ch.get("street_ci"):
+        check("street line counts only streets that cleared the floor",
+              f"{len(ch['street_ci'])} street" in n["street"], True)
+    t = ch["tenancy"]
+    if t.get("discount_pct"):
+        check("tenancy line quotes the real discount",
+              f"{abs(t['discount_pct'])}%" in n["tenancy"], True)
+
+
+def test_acm_notes_hold_across_postcodes():
+    """No postcode may produce a sentence with a missing or nonsensical number."""
+    print("\nACM · implications across postcodes")
+    bad = []
+    for row in data.acm_postcodes():
+        pc = row["postcode"]
+        n = data.acm_notes(pc) or {}
+        for key, text in n.items():
+            # word boundaries matter: a naive "nan" substring matches te-NAN-t, which is
+            # how this test first failed on every postcode while the sentences were fine
+            if re.search(r"\b(None|nan|NaN)\b", text) or "€0" in text or "±nan" in text:
+                bad.append(f"{pc}:{key}")
+    check("no postcode emits None, nan or a zero price", bad, [])
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
