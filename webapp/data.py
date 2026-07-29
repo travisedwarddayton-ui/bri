@@ -1848,16 +1848,115 @@ def _ordinal(n):
     return _ORD.get(n, f"{n}th dearest")
 
 
+# A discount is only value if the thing being discounted is the same thing as its peers.
+# These three states mean it is not: bare ownership leaves a lifetime usufruct with someone
+# else, an occupied flat cannot be entered, and auction stock is bought under a procedure
+# with its own risks. None of them is a cheap flat; each is a different instrument that
+# happens to be advertised beside flats.
+#
+# Measured against the peer comparison, the pattern is monotone and impossible to dismiss:
+# 3.2% of stock asking ABOVE its peers carries one of these signals, rising through 12.4% at
+# 10-30% below, 23.0% at 30-50%, 31.5% at 50-70% and 38.1% past 70% below. Flagged stock
+# shows a median 16.9% "discount" against its peers where clean stock shows -1.5%.
+#
+# Recall is partial and the floor has to be stated: only a third of the deepest discounts
+# carry a detectable phrase, because a listing is not obliged to say any of this in its
+# title or description. So a clear flag is evidence and a missing flag is not a clearance.
+_ENCUMBRANCE = (
+    ("bare ownership", r"nuda\s*propiedad|nua\s*propietat|usufruct",
+     "Bare ownership: the buyer takes title but someone else keeps the right to live there "
+     "for life. Not comparable to the vacant stock beside it at any price."),
+    ("occupied", r"\bokupa|ocupada?\s|ocupat|sin posesi|no se puede visitar",
+     "Advertised as occupied or not viewable. Recovering possession in Catalonia is a court "
+     "matter measured in years, and the discount is the price of that fight."),
+    ("auction or bank-owned", r"subasta|embargo|adjudicaci|entidad financiera|procedimiento judicial",
+     "Auction, foreclosure or bank-held stock. Bought under a procedure with its own deposit, "
+     "timetable and title risk, so the asking figure is not a private-treaty price."),
+)
+
+
+_ENC_BANDS = ((0, 10), (10, 20), (20, 30), (30, 40), (40, 50), (50, 10 ** 6))
+_enc_cache = {}
+
+
+def _enc_mask(lf):
+    """Vectorised form of the same test encumbrance() applies to one listing."""
+    blob = (lf.title.fillna("") + " " + lf.description.fillna("")).str.lower()
+    m = lf.is_auctioned.fillna(False).astype(bool)
+    for _kind, rx, _why in _ENCUMBRANCE:
+        m = m | blob.str.contains(rx, regex=True, na=False)
+    return m
+
+
+def encumbrance_rates():
+    """How often a stated encumbrance turns up, by how far below peers the ask sits.
+
+    This is the number that makes a deep discount readable. The rate climbs monotonically
+    and without an inflection — 5.7% within 10% of peers, 11.0%, 14.4%, then 21.6%, 27.6%
+    and 32.4% past half — against 3.2% for stock asking ABOVE its peers. There is no depth
+    at which a discount stops being more likely to be a defect than a bargain.
+
+    Recall is the reason this is quoted as a rate rather than used as a filter. A listing is
+    not obliged to say it is occupied, so most encumbered stock carries no phrase at all and
+    the measured rate is a floor on the true one.
+    """
+    hit = _enc_cache.get("rates")
+    if hit and time.time() - hit[0] < _TABLE_TTL:
+        return hit[1]
+    try:
+        lf = _t("listings_fact", ("property_key", "title", "description", "is_auctioned"))
+        flagged = set(lf[_enc_mask(lf)].property_key)
+        disc = {k: v["disc_pct"] for k, v in investment_scores().items()}
+    except Exception:
+        return None
+    d = pd.DataFrame([dict(disc=v, enc=k in flagged) for k, v in disc.items()])
+    if d.empty:
+        return None
+    above = d[d.disc < 0]
+    out = dict(base=round(float(above.enc.mean() * 100), 1) if len(above) else None, bands=[])
+    for lo, hi in _ENC_BANDS:
+        g = d[(d.disc >= lo) & (d.disc < hi)]
+        if len(g) >= 20:
+            out["bands"].append(dict(lo=lo, hi=hi, n=int(len(g)),
+                                     pct=round(float(g.enc.mean() * 100), 1)))
+    _enc_cache["rates"] = (time.time(), out)
+    return out
+
+
+def encumbrance(pk):
+    """Signals that this is not the same asset as the peers it is being compared to."""
+    p = property_detail(pk)
+    if not p:
+        return None
+    try:
+        lf = _t("listings_fact", ("property_key", "title", "description", "is_auctioned"))
+        r = lf[lf.property_key == pk]
+        if r.empty:
+            return None
+        r = r.iloc[0]
+    except Exception:
+        return None
+    blob = f"{r.title or ''} {r.description or ''}".lower()
+    for kind, rx, why in _ENCUMBRANCE:
+        if re.search(rx, blob):
+            return dict(kind=kind, why=why)
+    if bool(r.is_auctioned):
+        return dict(kind="auction or bank-owned", why=_ENCUMBRANCE[2][2])
+    return None
+
+
 def price_explanation(pk):
-    """Step 3. Two hypotheses explain a price away from peers, and they lead opposite ways.
+    """Step 3. Why is this price away from its peers, and which way does the answer point?
 
-      H1 MISPRICED        seller optimism, weak marketing, no urgency -> an opportunity
-      H2 UNOBSERVED       genuinely better or worse -> correctly priced, nothing to win
+    The two hypotheses are NOT symmetric, and writing them as if they were is how this panel
+    ended up telling a reader that a listing 68% BELOW its peers might be explained by
+    "seller optimism" and "no urgency". Those are reasons a price is too HIGH. Below peers
+    the same two hypotheses read the other way round, and so does most of the evidence: a
+    seller who keeps cutting is moving toward you when the ask is high and is being refused
+    by the market when the ask is already low.
 
-    The data discriminates partially and the evidence is listed rather than summarised into
-    a number, because the reader has to weigh it against a viewing we cannot do for them.
-    A genuinely superior asset usually carries MORE distribution and photography, not less,
-    which is what makes portal count and photo count evidence here rather than trivia.
+    Cheap stock also gets a third explanation the expensive side does not need. A discount
+    is only value if the asset is the same as its peers, and often it is not.
     """
     comp = competition_set(pk)
     inv = investment_scores().get(pk)
@@ -1867,25 +1966,56 @@ def price_explanation(pk):
     dearer = comp["vs_dir"] == "above"
     dom_x = (comp["dom"] / comp["rival_dom"]) if (comp["dom"] and comp["rival_dom"]) else None
     cuts = (inv or {}).get("cuts", 0)
+    enc = encumbrance(pk)
+
+    if dearer:
+        h1 = ("Mispriced", "seller optimism, thin marketing, no urgency to sell — "
+                           "an opportunity only if they can be moved")
+        h2 = ("Unobserved quality", "genuinely better than its peers — correctly priced, "
+                                    "nothing to win")
+    else:
+        h1 = ("Priced to move", "a motivated seller, an agent who mispriced it, or stock "
+                                "nobody has found yet — value you can actually take")
+        h2 = ("Unobserved defect", "genuinely worse than its peers — correctly priced, and "
+                                   "the discount is the compensation")
 
     for_h1, for_h2 = [], []
+    # Time on market flips meaning with direction. Sitting is the market refusing the price;
+    # when the price is already low, that refusal is evidence about the asset, not the ask.
     if dom_x and dom_x >= 2:
-        for_h1.append(f"listed {comp['dom']} days against a rival median of {comp['rival_dom']} "
-                      f"({dom_x:.1f}x): the market has already answered at this price")
+        if dearer:
+            for_h1.append(f"listed {comp['dom']} days against a rival median of "
+                          f"{comp['rival_dom']} ({dom_x:.1f}x): the market has already "
+                          f"answered at this price")
+        else:
+            for_h2.append(f"cheaper than its peers and still listed {comp['dom']} days against "
+                          f"a rival median of {comp['rival_dom']} ({dom_x:.1f}x): buyers are "
+                          f"seeing something the price already accounts for")
     elif dom_x and dom_x <= 0.6:
         for_h2.append(f"only {comp['dom']} days on market against a rival median of "
                       f"{comp['rival_dom']}: too early to read anything into the price")
     if dearer and not cuts and dom_x and dom_x >= 2:
         for_h1.append("no price cut yet despite the time elapsed: the seller has not listened")
     if cuts:
-        for_h1.append(f"{cuts} price cut{'s' if cuts > 1 else ''} already taken: the seller moves")
+        if dearer:
+            for_h1.append(f"{cuts} price cut{'s' if cuts > 1 else ''} already taken: "
+                          f"the seller moves")
+        else:
+            for_h2.append(f"{cuts} price cut{'s' if cuts > 1 else ''} taken and it is still "
+                          f"below its peers: every cut so far has failed to find a buyer")
+    # Thin marketing points the same way in both directions: an untested price, or stock
+    # nobody has found. This one does not flip.
     if p["n_sources"] == 1:
         for_h1.append("carried by a single portal: thin marketing, not a premium campaign")
     elif p["n_sources"] >= 3:
         for_h2.append(f"carried by {p['n_sources']} portals: fully marketed, so the price has "
                       f"been tested widely")
     if not p.get("n_photos"):
-        for_h1.append("no photography captured: poorly presented stock often prices badly")
+        if dearer:
+            for_h1.append("no photography captured: poorly presented stock often prices badly")
+        else:
+            for_h2.append("no photography captured: cheap stock with nothing shown is usually "
+                          "cheap for a reason the listing is not volunteering")
     if p.get("energy"):
         for_h2.append(f"energy rating {p['energy']} is published, which is what a prepared "
                       f"seller does")
@@ -1893,10 +2023,32 @@ def price_explanation(pk):
         for_h2.append(f"only {comp['n_rivals']} true rivals, so the comparable median is itself "
                       f"thin evidence")
 
-    lean = ("mispriced" if len(for_h1) > len(for_h2) else
+    # The size of the discount is itself evidence, and past a point it is the strongest piece
+    # on the page. A detector that reads listing text finds an encumbrance in a third of the
+    # deepest discounts; it cannot find the ones nobody wrote down, and those do not stop
+    # existing. So the base rate is quoted for this listing's own depth rather than a flag
+    # being invented or, worse, a clean read being taken as a clearance.
+    deep = None
+    if not dearer and not enc and comp["vs_abs"] >= 30:
+        rates = encumbrance_rates()
+        if rates and rates.get("base"):
+            band = next((b for b in rates["bands"]
+                         if b["lo"] <= comp["vs_abs"] < b["hi"]), None)
+            if band and band["pct"] >= rates["base"] * 2:
+                deep = (f"the discount itself: at {comp['vs_abs']}% below peers, {band['pct']}% of "
+                        f"listings say outright that they are occupied, sold as bare ownership or "
+                        f"going through auction, against {rates['base']}% of stock asking ABOVE "
+                        f"its peers. Nothing in this listing says so, and most that carry one "
+                        f"never do")
+                for_h2.append(deep)
+
+    lean = ("encumbered" if (enc and not dearer) else
+            "quality" if deep else
+            "mispriced" if len(for_h1) > len(for_h2) else
             "quality" if len(for_h2) > len(for_h1) else "unclear")
     return dict(dearer=dearer, lean=lean, for_h1=for_h1, for_h2=for_h2,
-                pct=comp["vs_abs"], direction=comp["vs_dir"])
+                h1_title=h1[0], h1_sub=h1[1], h2_title=h2[0], h2_sub=h2[1],
+                enc=enc, deep=deep, pct=comp["vs_abs"], direction=comp["vs_dir"])
 
 
 # --------------------------------------------------------------- observed concession

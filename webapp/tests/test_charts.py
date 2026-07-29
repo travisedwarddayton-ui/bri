@@ -727,6 +727,107 @@ def test_the_router_can_reach_seller_behaviour():
         if b["usable"]:
             check(f"{b['label']} median appears verbatim", f"{b['med_cut']}%" in txt, True)
 
+
+# ------------------------------------------------------- why is it priced away from peers
+def _pick_by_discount():
+    """One listing asking above its peers, one below and clean, one below and flagged."""
+    sc = data.investment_scores()
+    lf = data._t("listings_fact", ("property_key", "title", "description", "is_auctioned"))
+    flagged = set(lf[data._enc_mask(lf)].property_key)
+    disc = {k: v["disc_pct"] for k, v in sc.items()}
+    def first(pool):
+        for k in pool:
+            e = data.price_explanation(k)
+            if e:
+                return k, e
+        return None, None
+    return (first(sorted((k for k in disc if disc[k] < -15), key=lambda k: disc[k])),
+            first(sorted((k for k in disc if k not in flagged and disc[k] >= 50),
+                         key=lambda k: -disc[k])),
+            first(sorted((k for k in flagged if disc.get(k, 0) >= 50),
+                         key=lambda k: -disc[k])))
+
+
+def test_the_hypotheses_flip_with_the_direction_of_the_price():
+    """A reason a price is too HIGH cannot explain a price that is too LOW.
+
+    The panel used to print one fixed pair of headings, written for stock asking above its
+    peers, over a listing 68% BELOW them: it offered "seller optimism" and "no urgency to
+    sell" as explanations for a discount. Both are reasons an ask is too high.
+    """
+    print("\nProperty · the two hypotheses read the way the price points")
+    (dk, de), (ck, ce), _ = _pick_by_discount()
+    check("a listing exists on each side", bool(de and ce), True)
+    check("above peers, H1 is about optimism", de["h1_title"], "Mispriced")
+    check("above peers, H2 is about being better", de["h2_title"], "Unobserved quality")
+    check("below peers, H1 is about a seller who wants out", ce["h1_title"], "Priced to move")
+    check("below peers, H2 is about being worse", ce["h2_title"], "Unobserved defect")
+    for bad in ("no urgency", "optimism", "premium"):
+        check(f"below peers never says {bad!r}", bad in ce["h1_sub"].lower(), False)
+    check("below peers, H2 says the discount is the compensation",
+          "compensation" in ce["h2_sub"], True)
+
+
+def test_the_evidence_flips_too():
+    """A seller who keeps cutting is coming toward you, or being refused, depending which
+    side of its peers the ask sits. Same fact, opposite meaning."""
+    print("\nProperty · evidence is signed by direction")
+    sc = data.investment_scores()
+    dear = [k for k, v in sc.items() if v["disc_pct"] < -10 and v.get("cuts", 0) > 0]
+    cheap = [k for k, v in sc.items() if v["disc_pct"] > 15 and v.get("cuts", 0) > 0]
+    for pool, side, want_in in ((dear, "above", "for_h1"), (cheap, "below", "for_h2")):
+        for k in pool:
+            e = data.price_explanation(k)
+            if not e:
+                continue
+            hit = [x for x in e[want_in] if "price cut" in x]
+            check(f"{side} peers: cuts argue in the {want_in[-2:].upper()} column",
+                  bool(hit), True)
+            other = "for_h2" if want_in == "for_h1" else "for_h1"
+            check(f"{side} peers: and not in the other column",
+                  any("price cut" in x for x in e[other]), False)
+            break
+
+
+def test_encumbrance_rate_climbs_with_the_discount():
+    """The deeper the discount, the likelier it is a defect. Pinned, because the panel now
+    quotes this rate at the reader as the reason to distrust a deep discount."""
+    print("\nProperty · a deep discount is mostly a defect")
+    r = data.encumbrance_rates()
+    check("a base rate exists for stock asking above peers", r["base"] is not None, True)
+    pcts = [b["pct"] for b in r["bands"]]
+    print("  note  flagged share by depth: " +
+          ", ".join(f"{b['lo']}%+ {b['pct']}%" for b in r["bands"]))
+    print(f"  note  stock asking ABOVE its peers: {r['base']}%")
+    check("the rate never falls as the discount deepens", pcts, sorted(pcts))
+    check("the deepest band is many times the above-peers base rate",
+          pcts[-1] > r["base"] * 5, True)
+    check("even the shallowest discount band beats the base rate", pcts[0] > r["base"], True)
+
+
+def test_deep_discounts_carry_their_own_warning():
+    """A 50%-below listing with no stated encumbrance must not read as a bargain."""
+    print("\nProperty · the discount is evidence about itself")
+    _, (ck, ce), (fk, fe) = _pick_by_discount()
+    check("an unflagged deep discount exists", ce is not None, True)
+    check("it carries the depth evidence", ce["deep"] is not None, True)
+    check("...in the defect column", any(x == ce["deep"] for x in ce["for_h2"]), True)
+    check("...and it does not lean 'bargain'", ce["lean"], "quality")
+    check("the warning names the missing-disclosure problem",
+          "never do" in ce["deep"], True)
+    if fe:
+        check("a flagged listing leans encumbered instead", fe["lean"], "encumbered")
+        check("...and states which encumbrance", fe["enc"]["kind"] in
+              [k for k, _r, _w in data._ENCUMBRANCE], True)
+    # a modest discount must NOT be smeared with it
+    sc = data.investment_scores()
+    for k, v in sc.items():
+        if 10 < v["disc_pct"] < 20:
+            e = data.price_explanation(k)
+            if e and not e["enc"]:
+                check("a modest discount carries no depth warning", e["deep"], None)
+                break
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

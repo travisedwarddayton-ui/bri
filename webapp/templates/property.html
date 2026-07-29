@@ -38,14 +38,24 @@
       <span class="ctsub">— two explanations, opposite actions</span></div>
     <div class="legend"><span class="lg">{{expl.pct}}% {{expl.direction}} comparable stock</span></div>
   </div>
+  {% if expl.enc and not expl.dearer %}
+  <!-- Ranked above the two hypotheses on purpose. If the asset is not the same asset, the
+       comparison that produced the discount is void and neither hypothesis applies. -->
+  <div class="encum">
+    <b>This may not be the same asset as its peers — {{expl.enc.kind}}</b>
+    <span>{{expl.enc.why}}</span>
+    <span class="encsrc">Read from the listing's own wording. A flag here is evidence; the
+      absence of one is not a clearance, because a listing is not obliged to say it.</span>
+  </div>
+  {% endif %}
   <div class="hyp">
     <div class="hcol {{ 'lean' if expl.lean=='mispriced' }}">
-      <div class="hh"><b>Mispriced</b><span>seller optimism, thin marketing, no urgency — an opportunity if they can be moved</span></div>
+      <div class="hh"><b>{{expl.h1_title}}</b><span>{{expl.h1_sub}}</span></div>
       {% if expl.for_h1 %}<ul>{% for x in expl.for_h1 %}<li>{{x}}</li>{% endfor %}</ul>
       {% else %}<p class="hnone">nothing in the data points this way</p>{% endif %}
     </div>
     <div class="hcol {{ 'lean' if expl.lean=='quality' }}">
-      <div class="hh"><b>Unobserved quality</b><span>genuinely better or worse — correctly priced, nothing to win</span></div>
+      <div class="hh"><b>{{expl.h2_title}}</b><span>{{expl.h2_sub}}</span></div>
       {% if expl.for_h2 %}<ul>{% for x in expl.for_h2 %}<li>{{x}}</li>{% endfor %}</ul>
       {% else %}<p class="hnone">nothing in the data points this way</p>{% endif %}
     </div>
@@ -53,7 +63,10 @@
   <div class="note sm">Condition, floor, lift, orientation and legal state are invisible to every
     portal, so this cannot be settled from data alone — it decides <em>whether the viewing is worth
     booking</em>. A genuinely superior asset usually carries more distribution and more photography,
-    not less, which is why portal count and presentation are evidence here rather than trivia.</div>
+    not less, which is why portal count and presentation are evidence here rather than trivia.
+    {% if not expl.dearer %}Read the evidence the way round the price points: a seller who keeps
+    cutting is coming toward you when the ask is high, and is being refused by the market when the
+    ask is already below its peers.{% endif %}</div>
 </div>
 {% endif %}
 
