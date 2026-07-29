@@ -57,9 +57,9 @@ document.getElementById('composer').addEventListener('submit', function(e){
   e.preventDefault();
   send();
 });
-// The agent streams: every reasoning step lands as it completes, then the answer is
-// written token by token. Nothing sits in silence waiting for a whole response.
-const ICON={read:'◎',route:'⌥',query:'▤',chart:'▦',llm:'✦'};
+// The answer streams token by token over SSE. The server still emits its reasoning steps
+// on the same stream and they are deliberately not rendered: the panel was noise once the
+// answers were trusted. Re-enabling it is a listener, not a rewrite.
 function send(){
   const q=document.getElementById('q'); const text=q.value.trim(); if(!text) return false;
   const emp=thread.querySelector('.empty'); if(emp) emp.remove();
@@ -67,23 +67,11 @@ function send(){
 
   const msg=add('assistant','');
   const bubble=msg.querySelector('.bubble');
-  const cot=document.createElement('div'); cot.className='cot';
-  cot.innerHTML='<div class="cothead"><span class="dot"></span><b>Thinking</b><span class="cotms"></span></div><ol class="cotsteps"></ol>';
-  msg.insertBefore(cot, bubble);
-  const steps=cot.querySelector('.cotsteps');
   bubble.innerHTML='<span class="typing">…</span>';
 
   const es=new EventSource('/chat/stream?c='+encodeURIComponent(CID)+'&message='+encodeURIComponent(text));
-  let answer='', started=Date.now();
+  let answer='';
 
-  es.addEventListener('step', e=>{
-    const s=JSON.parse(e.data);
-    const li=document.createElement('li');
-    li.innerHTML='<span class="ci">'+(ICON[s.k]||'•')+'</span><span class="ct2"><b>'+esc(s.t)+'</b>'+
-                 (s.d?'<span class="cd">'+esc(s.d)+'</span>':'')+'</span>'+
-                 (s.ms!==undefined?'<span class="cms">'+s.ms+'ms</span>':'');
-    steps.appendChild(li); thread.scrollTop=thread.scrollHeight;
-  });
   es.addEventListener('token', e=>{
     if(!answer) bubble.innerHTML='';
     answer+=JSON.parse(e.data).v;
@@ -94,12 +82,9 @@ function send(){
     const d=JSON.parse(e.data);
     if(!answer) bubble.textContent='(no answer returned)';
     if(d.chart){const cw=document.createElement('div'); cw.className='chartwrap'; cw.innerHTML=d.chart; msg.appendChild(cw);}
-    cot.classList.add('finished');
-    cot.querySelector('.cotms').textContent=((Date.now()-started)/1000).toFixed(1)+'s total · '+d.ms+'ms on the GPU';
-    cot.querySelector('.cothead b').textContent='Reasoning';
     es.close(); thread.scrollTop=thread.scrollHeight;
   });
-  es.onerror=()=>{ if(!answer) bubble.textContent='(error contacting the analyst)'; cot.classList.add('finished'); es.close(); };
+  es.onerror=()=>{ if(!answer) bubble.textContent='(error contacting the analyst)'; es.close(); };
   return false;
 }
 </script>

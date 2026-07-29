@@ -295,6 +295,8 @@ def momentum_by_district():
 # leads with the largest tickets, but a buyer hunting value needs the inverse and the
 # per-m2 orders, and days-on-market is how stale stock surfaces.
 SORTS = {
+    # investor default: opportunity first, not price. See investment_scores().
+    "opportunity": ("Best investment opportunity", None, False),
     "price_desc": ("Price high to low", "current_price", False),
     "price_asc": ("Price low to high", "current_price", True),
     "ppm2_desc": ("€/m² high to low", "price_per_m2", False),
@@ -302,7 +304,7 @@ SORTS = {
     "dom_desc": ("Longest on market", "days_on_market", False),
     "cuts_desc": ("Most price cuts", "price_cut_count", False),
 }
-DEFAULT_SORT = "price_desc"
+DEFAULT_SORT = "opportunity"      # investors, not shoppers
 
 
 def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
@@ -340,9 +342,14 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
                 lf = exact
     matched = len(lf)                              # what the FILTER found, not the page size
     _label, col, asc = SORTS.get(sort, SORTS[DEFAULT_SORT])
-    # na_position last in both directions: a listing with no days-on-market or no recorded
-    # cut is missing that fact, and missing is not "lowest"
-    lf = lf.sort_values(col, ascending=asc, na_position="last")
+    scores = investment_scores()        # tiles carry the position on every sort
+    if sort == "opportunity":
+        # unscored listings have no valid peer group, so they sort last with a reason
+        # rather than being silently dropped from a grid that claims to rank everything
+        lf = lf.assign(_score=lf.property_key.map(lambda k: scores.get(k, {}).get("score")))
+        col = "_score"
+    # na_position last in both directions: a listing with no days-on-market, no recorded
+    # cut or no peer group is missing that fact, and missing is not "lowest"
     # property_key breaks ties so paging is stable: without it two listings at the same
     # price can swap order between requests and one of them is then never shown
     lf = lf.sort_values([col, "property_key"], ascending=[asc, True], na_position="last")
@@ -363,7 +370,8 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
             n_sources=int(r.n_sources) or 1, is_rented=bool(r.is_rented_with_tenants),
             is_bank=bool(r.is_auctioned), price_reduced=int(r.price_cut_count) > 0,
             dom=int(r.days_on_market), photo=_GRAD[i % len(_GRAD)],
-            n_photos=_photo_count(r.image_count, r.source_listing_ids)))
+            n_photos=_photo_count(r.image_count, r.source_listing_ids),
+            inv=scores.get(r.property_key)))
     # a 517-entry page dropdown is unusable, so the jump list thins out with distance:
     # every page nearby, then a coarsening ladder to the ends
     near = set(range(max(1, page - 3), min(pages, page + 3) + 1))
@@ -893,6 +901,94 @@ def tourist_pressure(min_listings=10):
                         places=int(r.hut_places) if pd.notna(r.hut_places) else None,
                         listed=listed, per_100=round(r.hut_licences / listed * 100, 1)))
     return sorted(out, key=lambda r: -r["per_100"])
+
+
+"""Investment screen.
+
+This grid is for someone buying assets, not someone buying a home, so the default order is
+opportunity rather than price. Four components, each from data we actually hold, each shown
+on the tile so the number is auditable rather than magic:
+
+  DISCOUNT     its EUR/m2 against the median of its true peers (same barri, same building
+               type, same size band, at least 8 of them). Buying below comparable stock is
+               value on the day of purchase and does not depend on any forecast.
+  PRESSURE     the seller's position: cuts already made, and time on market against the
+               barri's own median. A seller 200 days in who has cut twice negotiates
+               differently from one who listed last week.
+  LIQUIDITY    the barri's months of inventory. This is the exit, and it is the component
+               most often ignored: a cheap asset in a barri carrying 20 months of stock is
+               not cheap, it is stuck.
+  COMPETITION  sale-intent filings per live listing at its postcode. High means more rival
+               stock is forming before you would come to sell.
+
+Deliberately NOT in the score, because we cannot see it: condition, legal state, tenancy
+terms, achievable rent, and therefore yield. This ranks OPPORTUNITY TO INVESTIGATE. It does
+not predict a return, and nothing in the app says it does.
+"""
+_W = dict(discount=0.40, pressure=0.25, liquidity=0.20, competition=0.15)
+
+
+def _investment_frame():
+    cols = ("property_key", "codi_barri", "nom_barri", "postcode", "property_type",
+            "price_per_m2", "built_m2", "current_price", "days_on_market", "price_cut_count",
+            "is_rented_with_tenants", "rooms", "baths", "n_sources", "image_count",
+            "source_listing_ids", "transaction_type", "street", "is_auctioned")
+    lf = _scope(_t("listings_fact", cols))
+    lf = lf[lf.codi_barri.notna() & lf.built_m2.notna()].copy()
+    lf["band"] = pd.cut(lf.built_m2, [0, 60, 90, 130, 200, 10 ** 9],
+                        labels=["<60", "60-90", "90-130", "130-200", "200+"])
+    lf["ptype"] = lf.property_type.map(_type_label)
+    g = lf.groupby(["codi_barri", "ptype", "band"], observed=True).price_per_m2
+    lf["peer_med"] = g.transform("median")
+    lf["peer_n"] = g.transform("size")
+    lf["barri_dom"] = lf.groupby("codi_barri").days_on_market.transform("median")
+
+    absorb = {r["codi_barri"]: r["months"] for r in absorption_by_barri()}
+    intent = {r["postcode"]: r["ratio"] for r in intent_by_postcode()}
+    lf["months"] = lf.codi_barri.astype(int).map(absorb)
+    lf["intent_ratio"] = lf.postcode.map(intent)
+    return lf
+
+
+def investment_scores():
+    """{property_key: {score, discount, pressure, liquidity, competition, ...}}"""
+    lf = _investment_frame()
+    ok = lf[(lf.peer_n >= 8) & lf.peer_med.notna()].copy()
+    if not len(ok):
+        return {}
+
+    # value: how far below its true peers, clipped so one broken price cannot dominate
+    ok["disc_pct"] = (1 - ok.price_per_m2 / ok.peer_med) * 100
+    disc = ok.disc_pct.clip(-40, 40)
+    s_disc = (disc + 40) / 80
+
+    # seller pressure: cuts already made, plus time on market against the barri's own median
+    cuts = (ok.price_cut_count.fillna(0) > 0).astype(float)
+    dom_ratio = (ok.days_on_market / ok.barri_dom.replace(0, pd.NA)).fillna(1).clip(0, 3)
+    s_press = (0.5 * cuts + 0.5 * (dom_ratio / 3)).clip(0, 1)
+
+    # exit: fewer months of inventory is easier to sell out of. 12+ months scores zero.
+    s_liq = (1 - (ok.months.fillna(ok.months.median()) / 12)).clip(0, 1)
+
+    # forward competition: 3+ filings per live listing scores zero
+    s_comp = (1 - (ok.intent_ratio.fillna(ok.intent_ratio.median()) / 3)).clip(0, 1)
+
+    ok["score"] = ((_W["discount"] * s_disc + _W["pressure"] * s_press +
+                    _W["liquidity"] * s_liq + _W["competition"] * s_comp) * 100).round(1)
+
+    out = {}
+    for r, sd, sp, sl, sc in zip(ok.itertuples(), s_disc, s_press, s_liq, s_comp):
+        out[r.property_key] = dict(
+            score=float(r.score), disc_pct=round(float(r.disc_pct), 1),
+            peer_med=int(r.peer_med), peer_n=int(r.peer_n),
+            months=float(r.months) if pd.notna(r.months) else None,
+            intent_ratio=float(r.intent_ratio) if pd.notna(r.intent_ratio) else None,
+            cuts=int(r.price_cut_count) if pd.notna(r.price_cut_count) else 0,
+            dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
+            barri_dom=int(r.barri_dom) if pd.notna(r.barri_dom) else None,
+            parts=dict(discount=round(float(sd), 3), pressure=round(float(sp), 3),
+                       liquidity=round(float(sl), 3), competition=round(float(sc), 3)))
+    return out
 
 
 def competition_set(pk, size_tol=0.25):

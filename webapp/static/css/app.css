@@ -179,6 +179,18 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
 .facts{display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
 .facts b{font-weight:600}
 .src-tag{font-size:12px;color:var(--muted);margin-top:10px}
+/* investor tile: the position, not the brochure */
+.ivscore{margin-left:auto;background:var(--brand);color:#fff;font-size:13px;font-weight:700;
+  border-radius:8px;padding:2px 9px;font-variant-numeric:tabular-nums}
+.ivrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:9px;font-size:13px}
+.ivrow.sub{margin-top:5px;font-size:12px;color:var(--muted)}
+.iv{white-space:nowrap}
+.iv b{font-weight:700}
+.iv.good b{color:var(--ok)}
+.iv.bad b{color:var(--down)}
+.iv.cut{color:var(--down);font-weight:600}
+.iv.warn{color:#9a6a00;font-weight:600}
+.iv.ten{background:#e7f7f0;color:#0b7a52;border-radius:6px;padding:2px 7px;font-weight:600}
 
 /* ---------- detail ---------- */
 .detail{display:grid;grid-template-columns:1.5fr 1fr;gap:28px;align-items:start}
@@ -318,42 +330,6 @@ svg .barlabel{fill:var(--ink);font-size:13px;font-weight:600;font-variant-numeri
 .conf-verdict.high{background:#e7f7f0;color:#0b7a52}
 .conf-verdict.medium{background:#fff6e6;color:#9a6a00}
 .conf-verdict.low{background:#fdeaea;color:#b02525}
-/* ---------- chat: the agent's reasoning, live ---------- */
-.cot{border:1px solid var(--line);border-left:3px solid var(--brand);border-radius:12px;background:#fbfcfe;
-  padding:11px 14px;margin-bottom:10px;max-width:80%}
-.cot.finished{border-left-color:#c9d3e6;background:#fafbfd}
-.cothead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-.cothead b{color:var(--ink);font-size:12.5px;font-weight:600}
-.cothead .dot{width:7px;height:7px;border-radius:50%;background:var(--brand);animation:pulse 1s infinite}
-.cot.finished .cothead .dot{background:var(--ok);animation:none}
-.cothead .cotms{margin-left:auto;font-variant-numeric:tabular-nums;font-size:11px}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
-.cotsteps{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:7px}
-.cotsteps li{display:flex;gap:9px;align-items:flex-start;font-size:12.5px;line-height:1.45;
-  animation:stepin .18s ease}
-@keyframes stepin{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
-.cotsteps .ci{color:var(--brand);flex:0 0 auto;width:15px;text-align:center}
-.cotsteps .ct2{display:flex;flex-direction:column;min-width:0;flex:1}
-.cotsteps .ct2 b{font-weight:600;color:var(--ink)}
-.cotsteps .cd{color:var(--muted);font-size:12px;word-break:break-word}
-.cotsteps .cms{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;flex:0 0 auto}
-
-/* ---------- per-listing analyst ---------- */
-.listingchat{margin-top:22px}
-.lcthread{display:flex;flex-direction:column;gap:14px;max-height:520px;overflow-y:auto;padding:4px 2px 8px}
-.lcempty{color:var(--muted);font-size:13.5px;line-height:1.6;background:#fbfcfe;border:1px dashed var(--line);
-  border-radius:12px;padding:14px}
-.lcmsg{display:flex;flex-direction:column;max-width:88%}
-.lcmsg.user{align-self:flex-end;background:var(--brand);color:#fff;border-radius:14px;
-  border-bottom-right-radius:5px;padding:10px 14px;font-size:14px;max-width:74%}
-.lcmsg.assistant{align-self:flex-start;width:100%}
-.lcbubble{background:#fff;border:1px solid var(--line);border-radius:14px;border-bottom-left-radius:5px;
-  padding:12px 15px;font-size:14.5px;line-height:1.55}
-.lcmsg .cot{max-width:100%}
-.lcsuggest{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 10px}
-.lcform{display:flex;gap:10px}
-.lcform input{flex:1;border:1px solid var(--line);border-radius:12px;padding:12px 15px;font:inherit;background:#f7f9fc}
-
 /* ---------- header typeahead ---------- */
 .search{position:relative}
 .suggest-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#fff;border:1px solid var(--line);

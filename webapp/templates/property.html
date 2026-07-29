@@ -214,25 +214,17 @@
 <script>
 (function(){
   const PK="{{p.id}}", thread=document.getElementById('lcthread');
-  const ICON={read:'◎',query:'▤',llm:'✦'};
   function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
   function ask(text){
     if(!text) return;
     const emp=thread.querySelector('.lcempty'); if(emp) emp.remove();
     const u=document.createElement('div'); u.className='lcmsg user'; u.textContent=text; thread.appendChild(u);
     const a=document.createElement('div'); a.className='lcmsg assistant';
-    a.innerHTML='<div class="cot"><div class="cothead"><span class="dot"></span><b>Thinking</b><span class="cotms"></span></div><ol class="cotsteps"></ol></div><div class="lcbubble"><span class="typing">…</span></div>';
+    a.innerHTML='<div class="lcbubble"><span class="typing">…</span></div>';
     thread.appendChild(a); thread.scrollTop=thread.scrollHeight;
-    const steps=a.querySelector('.cotsteps'), bubble=a.querySelector('.lcbubble'), cot=a.querySelector('.cot');
+    const bubble=a.querySelector('.lcbubble');
     const es=new EventSource('/chat/listing?pk='+encodeURIComponent(PK)+'&message='+encodeURIComponent(text));
-    let out='', t0=Date.now();
-    es.addEventListener('step', e=>{
-      const s=JSON.parse(e.data), li=document.createElement('li');
-      li.innerHTML='<span class="ci">'+(ICON[s.k]||'•')+'</span><span class="ct2"><b>'+esc(s.t)+'</b>'+
-                   (s.d?'<span class="cd">'+esc(s.d)+'</span>':'')+'</span>'+
-                   (s.ms!==undefined?'<span class="cms">'+s.ms+'ms</span>':'');
-      steps.appendChild(li); thread.scrollTop=thread.scrollHeight;
-    });
+    let out='';
     es.addEventListener('token', e=>{
       if(!out) bubble.innerHTML='';
       out+=JSON.parse(e.data).v;
@@ -240,15 +232,10 @@
       thread.scrollTop=thread.scrollHeight;
     });
     es.addEventListener('done', e=>{
-      const d=JSON.parse(e.data);
-      cot.classList.add('finished');
-      cot.querySelector('.cothead b').textContent='Reasoning';
-      cot.querySelector('.cotms').textContent=((Date.now()-t0)/1000).toFixed(1)+'s · '+d.ms+'ms on the GPU';
       if(!out) bubble.textContent='(no answer returned)';
       es.close(); thread.scrollTop=thread.scrollHeight;
     });
-    es.onerror=()=>{ if(!out) bubble.textContent='(error contacting the analyst)';
-                     cot.classList.add('finished'); es.close(); };
+    es.onerror=()=>{ if(!out) bubble.textContent='(error contacting the analyst)'; es.close(); };
   }
   document.getElementById('lcform').addEventListener('submit', e=>{
     e.preventDefault();

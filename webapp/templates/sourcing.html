@@ -45,18 +45,46 @@
     <div class="body">
       <div class="price">
         {{ money(p.price, 'EUR') }}{% if p.operation=='rent' %}<span class="u">/mo</span>{% endif %}
-        {% if p.price_reduced %}<span class="trend down">▼ price cut</span>{% endif %}
+        {% if p.inv %}<span class="ivscore" title="Composite of discount to peers, seller pressure, exit liquidity and forming competition">{{ '%.0f'|format(p.inv.score) }}</span>{% endif %}
       </div>
       <div class="addr">{{p.address}}{% if p.city and p.city != p.address %}, {{p.city}}{% endif %}</div>
       <div class="facts">
-        <span><b>{{p.bedrooms}}</b> bed</span><span><b>{{p.bathrooms}}</b> bath</span>
-        <span><b>{{p.surface}}</b> m²</span><span>€{{p.price_per_sq_m}}/m²</span>
+        <span><b>{{p.surface}}</b> m²</span><span><b>{{p.bedrooms}}</b> bed</span>
+        <span>€{{p.price_per_sq_m}}/m²</span>
       </div>
-      <div class="src-tag">{{p.property_type}}{% if p.dom %} · {{p.dom}}d on market{% endif %}</div>
+      {% if p.inv %}
+      <div class="ivrow">
+        <span class="iv {{ 'good' if p.inv.disc_pct > 0 else 'bad' }}">
+          <b>{{ '%+.0f'|format(p.inv.disc_pct) }}%</b> vs peers</span>
+        <span class="iv" title="{{p.inv.peer_n}} comparable listings, median €{{ '{:,}'.format(p.inv.peer_med) }}/m²">
+          peer €{{ '{:,}'.format(p.inv.peer_med) }}</span>
+      </div>
+      <div class="ivrow sub">
+        <span class="iv{{ ' warn' if p.inv.dom and p.inv.barri_dom and p.inv.dom > 2*p.inv.barri_dom }}">
+          {{p.inv.dom or '—'}}d on market{% if p.inv.barri_dom %} · barri {{p.inv.barri_dom}}d{% endif %}</span>
+        {% if p.inv.cuts %}<span class="iv cut">▼ {{p.inv.cuts}} cut{{ 's' if p.inv.cuts > 1 }}</span>{% endif %}
+        {% if p.inv.months %}<span class="iv">{{p.inv.months}}mo exit</span>{% endif %}
+        {% if p.is_rented %}<span class="iv ten">tenanted</span>{% endif %}
+      </div>
+      {% else %}
+      <div class="ivrow sub"><span class="iv">no comparable peer group — not scored</span></div>
+      {% endif %}
+      <div class="src-tag">{{p.property_type}}{% if p.n_sources > 1 %} · {{p.n_sources}} portals{% endif %}</div>
     </div>
   </a>
   {% endfor %}
 </div>
+{% if sort == 'opportunity' %}
+<div class="note" style="margin-top:18px">The score ranks <b>opportunity to investigate</b>, not return.
+It combines four things we can see: discount against true peers (same barri, type and size band,
+minimum eight of them), seller pressure (cuts made, and time on market against the barri's own
+median), exit liquidity (the barri's months of inventory) and forming competition (sale-intent
+filings per live listing at that postcode). Condition, legal state, tenancy terms and achievable
+rent are <b>not</b> in it, because the model cannot see them — and a deep discount sitting far past
+its barri's median days on market is usually priced that way for a reason worth finding before
+bidding. Listings without a valid peer group are not scored rather than guessed at.</div>
+{% endif %}
+
 {% if not props %}
   {% if op == 'rent' %}
   <div class="note">No rental stock is held yet, so this filter is empty for a reason rather than by
