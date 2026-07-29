@@ -609,3 +609,4 @@ svg .cmpn{fill:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .implic{margin-top:12px;padding:10px 13px;border-left:3px solid var(--brand);background:#f7f9fd;
   border-radius:0 10px 10px 0;font-size:13px;line-height:1.55;color:var(--ink)}
 .implic.warn{border-left-color:#c98500;background:#fffaf0}
+.mpres{display:block;font-size:11px;font-weight:600;color:var(--muted);margin-top:1px}

@@ -1248,6 +1248,7 @@ def _investment_frame():
     lf["ptype"] = lf.property_type.map(_type_label)
     g = lf.groupby(["codi_barri", "ptype", "band"], observed=True).price_per_m2
     lf["peer_med"] = g.transform("median")
+    lf["peer_p25"] = g.transform(lambda x: x.quantile(0.25))
     lf["peer_n"] = g.transform("size")
     lf["barri_dom"] = lf.groupby("codi_barri").days_on_market.transform("median")
 
@@ -1314,6 +1315,23 @@ def investment_scores():
             cuts=int(r.price_cut_count) if pd.notna(r.price_cut_count) else 0,
             dom=dom, barri_dom=bdom,
             dom_x=round(dom_x, 1) if dom_x else None,
+            # ONE reserve per property in the whole app. It used to be recomputed on the
+            # property page from a slightly different peer set (+/-25% size rather than the
+            # size band), which is exactly the divergence that produced two listing counts
+            # and two transaction totals earlier in this build.
+            anchor_ppm2=int(r.peer_p25 if (r.months is not None and pd.notna(r.months)
+                                           and r.months > 6) else r.peer_med),
+            anchor_basis=("cheapest quarter of peers"
+                          if (r.months is not None and pd.notna(r.months) and r.months > 6)
+                          else "peer median"),
+            # multiply the ROUNDED anchor, because that is the number the page prints beside
+            # it: "83 m2 x EUR 6,310/m2" has to equal the reserve or the reader can catch the
+            # app out with a pocket calculator
+            reserve=int(round(int(r.peer_p25 if (r.months is not None and pd.notna(r.months)
+                                                 and r.months > 6) else r.peer_med)
+                              * r.built_m2)),
+            m2=int(r.built_m2), ask=int(r.current_price) if pd.notna(r.current_price) else None,
+            slow=bool(r.months is not None and pd.notna(r.months) and r.months > 6),
             b_score=score_band(float(r.score)),
             b_disc=_band("discount", float(r.disc_pct)),
             b_months=_band("months", months, lower_is_better=True),
@@ -1667,11 +1685,16 @@ def investment_decision(pk):
     months = comp["months"]
     band = next(((k, v) for k, v, _n, mine in c["by_size"] if mine), None)
 
+    # The reserve is NOT recomputed here. It comes from investment_scores so the grid, the
+    # map and this page can never quote three different numbers for the same property — the
+    # failure this codebase already produced twice, with listing counts and with transactions.
     # Anchor: the peer median normally, the cheapest quartile where the exit is slow, because
     # in an illiquid barri you are buying the right to wait and that has to be paid for.
-    slow = months is not None and months > 6
-    anchor_ppm2 = comp["undercut_to"] if slow else comp["rival_median"]
-    reserve = int(anchor_ppm2 * m2)
+    if not inv or not inv.get("reserve"):
+        return None
+    slow = inv["slow"]
+    anchor_ppm2 = inv["anchor_ppm2"]
+    reserve = inv["reserve"]
     gap = reserve - p["price"]
     gap_pct = round(gap / p["price"] * 100, 1)
 
@@ -1704,7 +1727,7 @@ def investment_decision(pk):
 
     return dict(decision=decision, why=why, reserve=reserve, ask=p["price"],
                 gap=gap, gap_pct=gap_pct, anchor_ppm2=int(anchor_ppm2),
-                anchor_basis=("cheapest quarter of rivals" if slow else "rival median"),
+                anchor_basis=inv["anchor_basis"],
                 slow=slow, months=months, m2=m2,
                 band_ppm2=int(band[1]) if band else None,
                 band_label=band[0] if band else None,
@@ -2343,6 +2366,11 @@ def map_properties(barri=None, postcode=None, transaction="sale", limit=300):
             v_band=inv.get("v_band"), v_label=inv.get("v_label"), v_why=inv.get("v_why"),
             score=inv.get("score"), disc_abs=inv.get("disc_abs"), disc_dir=inv.get("disc_dir"),
             months=inv.get("months"),
+            # the reserve travels with the pin too: the map is where an investor first sees
+            # a property, so making them open it to learn the number wastes the click
+            reserve=inv.get("reserve"), anchor_basis=inv.get("anchor_basis"),
+            move_pct=(round((inv["reserve"] / inv["ask"] - 1) * 100, 1)
+                      if inv.get("reserve") and inv.get("ask") else None),
             precision=r.geo_precision or "none",
             exact=bool(r.geo_precision in ("street", "street_number")),
             price=int(r.current_price) if pd.notna(r.current_price) else 0,

@@ -164,7 +164,7 @@ def test_decision_reserve():
     check("reserve = anchor €/m² × m²", d["reserve"], int(d["anchor_ppm2"] * d["m2"]), tol=1)
     check("gap = reserve - ask", d["gap"], d["reserve"] - d["ask"])
     check("slow barri uses the quartile anchor",
-          d["anchor_basis"], "cheapest quarter of rivals" if d["slow"] else "rival median")
+          d["anchor_basis"], "cheapest quarter of peers" if d["slow"] else "peer median")
     check("decision is one of three", d["decision"] in ("Bid", "Investigate", "Pass"), True)
 
 
@@ -297,8 +297,9 @@ def test_decision_across_all_three_outcomes():
     for name, (pk, d) in seen.items():
         c = data.competition_set(pk)
         check(f"{name}: reserve = anchor × m²", d["reserve"], int(d["anchor_ppm2"] * d["m2"]), tol=1)
-        check(f"{name}: anchor matches exit speed", d["anchor_ppm2"],
-              c["undercut_to"] if d["slow"] else c["rival_median"], tol=1)
+        inv = scores[pk]
+        check(f"{name}: anchor comes from the shared peer set", d["anchor_ppm2"],
+              inv["anchor_ppm2"], tol=0)
         if name == "Pass":
             check("Pass only when at or above peers, or thin discount",
                   c["vs_dir"] == "above" or c["vs_abs"] < 10, True)
@@ -424,6 +425,53 @@ def test_no_reading_contradicts_its_own_number():
     if a["months"] <= 6 and "buyer's market" in n["absorption"]:
         bad.append("absorption calls a balanced market a buyer's market")
     check("no contradiction between reading and figure", bad, [])
+
+
+# ---------------------------------------------------------------- one reserve everywhere
+def test_reserve_is_identical_on_every_surface():
+    """The grid, the map and the property page must quote ONE reserve per property.
+    This codebase has already shipped two listing counts and two transaction totals from
+    exactly this kind of divergence, so it is asserted rather than assumed."""
+    print("\nGuard · a single reserve per property")
+    scores = data.investment_scores()
+    # pick a barri with scored stock and compare all three paths on the same properties
+    rows = data.map_properties(barri=11, transaction="sale")
+    checked = 0
+    for r in rows[:8]:
+        inv = scores.get(r["id"])
+        if not inv or not inv.get("reserve"):
+            continue
+        check(f"map == score ({r['id'][:8]})", r["reserve"], inv["reserve"])
+        d = data.investment_decision(r["id"])
+        if d:
+            check(f"property page == score ({r['id'][:8]})", d["reserve"], inv["reserve"])
+        checked += 1
+        if checked == 3:
+            break
+    check("compared at least one property across all three", checked >= 1, True)
+
+
+def test_reserve_arithmetic_and_anchor_rule():
+    """reserve = anchor x m2, and the anchor is the quartile only when the exit is slow."""
+    print("\nGuard · reserve arithmetic")
+    scores = data.investment_scores()
+    bad_math, bad_rule = [], []
+    for pk, v in list(scores.items())[:2000]:
+        if not v.get("reserve"):
+            continue
+        if abs(v["reserve"] - v["anchor_ppm2"] * v["m2"]) > 1:
+            bad_math.append(pk)
+        want = "cheapest quarter of peers" if v["slow"] else "peer median"
+        if v["anchor_basis"] != want:
+            bad_rule.append(pk)
+        if v["slow"] and v["months"] is not None and v["months"] <= 6:
+            bad_rule.append(pk)
+    check("reserve = anchor × m² for every scored property", bad_math, [])
+    check("anchor basis follows the six-month rule", bad_rule, [])
+    check("map rows carry a move_pct consistent with the reserve",
+          all(abs((r["reserve"] / r["price"] - 1) * 100 - r["move_pct"]) < 0.11
+              for r in data.map_properties(barri=11, transaction="sale")[:20]
+              if r.get("reserve") and r.get("price")), True)
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
