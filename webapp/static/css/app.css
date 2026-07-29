@@ -179,18 +179,32 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
 .facts{display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
 .facts b{font-weight:600}
 .src-tag{font-size:12px;color:var(--muted);margin-top:10px}
-/* investor tile: the position, not the brochure */
-.ivscore{margin-left:auto;background:var(--brand);color:#fff;font-size:13px;font-weight:700;
-  border-radius:8px;padding:2px 9px;font-variant-numeric:tabular-nums}
-.ivrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:9px;font-size:13px}
-.ivrow.sub{margin-top:5px;font-size:12px;color:var(--muted)}
+/* investor tile: the position, not the brochure.
+   Three status steps, reserved for good / watch / poor and used nowhere else in the app, so
+   the charts' sequential blue never competes with them. Colour is always secondary: every
+   value keeps its number and its unit, so a tile reads the same in greyscale. */
+.b-good{--st-fg:#0b7a52; --st-bg:#e7f7f0; --st-br:#bfe6d4}
+.b-mid {--st-fg:#8a5d00; --st-bg:#fff6e6; --st-br:#f0dcb4}
+.b-bad {--st-fg:#b02525; --st-bg:#fdeaea; --st-br:#f3c9c9}
+.ivscore{margin-left:auto;font-size:13px;font-weight:700;border-radius:8px;padding:2px 9px;
+  font-variant-numeric:tabular-nums;color:var(--st-fg);background:var(--st-bg);
+  border:1px solid var(--st-br)}
+.ivrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:9px;font-size:13px}
+.ivrow.sub{margin-top:6px;font-size:12px}
 .iv{white-space:nowrap}
 .iv b{font-weight:700}
-.iv.good b{color:var(--ok)}
-.iv.bad b{color:var(--down)}
-.iv.cut{color:var(--down);font-weight:600}
-.iv.warn{color:#9a6a00;font-weight:600}
-.iv.ten{background:#e7f7f0;color:#0b7a52;border-radius:6px;padding:2px 7px;font-weight:600}
+.iv.pill{color:var(--st-fg);background:var(--st-bg);border:1px solid var(--st-br);
+  border-radius:7px;padding:2px 8px;font-variant-numeric:tabular-nums}
+.iv.muted{color:var(--muted)}
+.iv.cut{color:#b02525;font-weight:600}
+.iv.ten{background:#eef1f8;color:var(--ink);border-radius:6px;padding:2px 7px;font-weight:600}
+/* legend */
+.ivkey{display:flex;flex-direction:column;gap:5px;margin-top:18px;padding:12px 14px;background:#fff;
+  border:1px solid var(--line);border-radius:12px;max-width:760px}
+.ivkey .ivkt{font-size:12px;font-weight:700;color:var(--ink);margin-bottom:2px}
+.ivkey .ivk{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--muted)}
+.ivkey .ivk i{width:13px;height:13px;border-radius:4px;flex:0 0 auto;
+  background:var(--st-bg);border:1px solid var(--st-br)}
 
 /* ---------- detail ---------- */
 .detail{display:grid;grid-template-columns:1.5fr 1fr;gap:28px;align-items:start}

@@ -927,6 +927,38 @@ not predict a return, and nothing in the app says it does.
 """
 _W = dict(discount=0.40, pressure=0.25, liquidity=0.20, competition=0.15)
 
+# Status bands for the tile. Thresholds live here, once, so the colour on screen can be
+# traced to a rule instead of a designer's eye. Colour is SECONDARY: every value keeps its
+# number and its label, so the tile still reads correctly in greyscale or with CVD.
+#
+# Days on market is the one that cuts both ways and is banded honestly as DISTANCE FROM
+# NORMAL, not as good or bad: stock sitting at three times its barri's median is leverage
+# for a buyer AND a warning that the market has already refused it at this price. The score
+# treats that as pressure; the colour treats it as something to check. Both are true.
+# The three fixed-threshold bands are absolute because the rule means something in itself:
+# 10% under comparable stock is a discount at any point in the cycle, an eight-month exit is
+# slow whatever else is happening, and twice the barri's own median is late by construction.
+_BANDS = {
+    "discount": ((10, "good"), (-5, "mid"), (-1e9, "bad")),       # % below peers
+    "months":   ((4, "good"), (8, "mid"), (1e9, "bad")),          # lower is better: exit speed
+    "dom_x":    ((1.0, "good"), (2.0, "mid"), (1e9, "bad")),      # lower is better: x barri median
+}
+# The SCORE has no natural zero, so a fixed cut is arbitrary: at >=70 only 278 of 8,256
+# listings scored "good" and 6,489 read as poor, which paints the grid red and tells the eye
+# nothing. It is banded against its own distribution instead — top quartile, middle half,
+# bottom quartile — so the colour answers "good FOR THIS MARKET", which is the only question
+# a screen of one city can honestly answer.
+_SCORE_Q = (0.75, 0.25)
+
+
+def _band(metric, value, lower_is_better=False):
+    if value is None or pd.isna(value):
+        return None
+    for cut, name in _BANDS[metric]:
+        if (value <= cut) if lower_is_better else (value >= cut):
+            return name
+    return "bad"
+
 
 def _investment_frame():
     cols = ("property_key", "codi_barri", "nom_barri", "postcode", "property_type",
@@ -976,16 +1008,29 @@ def investment_scores():
     ok["score"] = ((_W["discount"] * s_disc + _W["pressure"] * s_press +
                     _W["liquidity"] * s_liq + _W["competition"] * s_comp) * 100).round(1)
 
+    hi, lo = ok.score.quantile(_SCORE_Q[0]), ok.score.quantile(_SCORE_Q[1])
+
+    def score_band(v):
+        return "good" if v >= hi else ("bad" if v <= lo else "mid")
+
     out = {}
     for r, sd, sp, sl, sc in zip(ok.itertuples(), s_disc, s_press, s_liq, s_comp):
+        dom = int(r.days_on_market) if pd.notna(r.days_on_market) else None
+        bdom = int(r.barri_dom) if pd.notna(r.barri_dom) else None
+        dom_x = (dom / bdom) if (dom is not None and bdom) else None
+        months = float(r.months) if pd.notna(r.months) else None
         out[r.property_key] = dict(
             score=float(r.score), disc_pct=round(float(r.disc_pct), 1),
             peer_med=int(r.peer_med), peer_n=int(r.peer_n),
-            months=float(r.months) if pd.notna(r.months) else None,
+            months=months,
             intent_ratio=float(r.intent_ratio) if pd.notna(r.intent_ratio) else None,
             cuts=int(r.price_cut_count) if pd.notna(r.price_cut_count) else 0,
-            dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
-            barri_dom=int(r.barri_dom) if pd.notna(r.barri_dom) else None,
+            dom=dom, barri_dom=bdom,
+            dom_x=round(dom_x, 1) if dom_x else None,
+            b_score=score_band(float(r.score)),
+            b_disc=_band("discount", float(r.disc_pct)),
+            b_months=_band("months", months, lower_is_better=True),
+            b_dom=_band("dom_x", dom_x, lower_is_better=True),
             parts=dict(discount=round(float(sd), 3), pressure=round(float(sp), 3),
                        liquidity=round(float(sl), 3), competition=round(float(sc), 3)))
     return out

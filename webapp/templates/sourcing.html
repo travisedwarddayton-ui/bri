@@ -45,7 +45,7 @@
     <div class="body">
       <div class="price">
         {{ money(p.price, 'EUR') }}{% if p.operation=='rent' %}<span class="u">/mo</span>{% endif %}
-        {% if p.inv %}<span class="ivscore" title="Composite of discount to peers, seller pressure, exit liquidity and forming competition">{{ '%.0f'|format(p.inv.score) }}</span>{% endif %}
+        {% if p.inv %}<span class="ivscore b-{{p.inv.b_score}}" title="Composite of discount to peers, seller pressure, exit liquidity and forming competition">{{ '%.0f'|format(p.inv.score) }}</span>{% endif %}
       </div>
       <div class="addr">{{p.address}}{% if p.city and p.city != p.address %}, {{p.city}}{% endif %}</div>
       <div class="facts">
@@ -54,16 +54,16 @@
       </div>
       {% if p.inv %}
       <div class="ivrow">
-        <span class="iv {{ 'good' if p.inv.disc_pct > 0 else 'bad' }}">
+        <span class="iv pill b-{{p.inv.b_disc}}" title="Its €/m² against {{p.inv.peer_n}} true peers (same barri, type, size band)">
           <b>{{ '%+.0f'|format(p.inv.disc_pct) }}%</b> vs peers</span>
-        <span class="iv" title="{{p.inv.peer_n}} comparable listings, median €{{ '{:,}'.format(p.inv.peer_med) }}/m²">
-          peer €{{ '{:,}'.format(p.inv.peer_med) }}</span>
+        <span class="iv muted">peer €{{ '{:,}'.format(p.inv.peer_med) }}/m²</span>
       </div>
       <div class="ivrow sub">
-        <span class="iv{{ ' warn' if p.inv.dom and p.inv.barri_dom and p.inv.dom > 2*p.inv.barri_dom }}">
-          {{p.inv.dom or '—'}}d on market{% if p.inv.barri_dom %} · barri {{p.inv.barri_dom}}d{% endif %}</span>
-        {% if p.inv.cuts %}<span class="iv cut">▼ {{p.inv.cuts}} cut{{ 's' if p.inv.cuts > 1 }}</span>{% endif %}
-        {% if p.inv.months %}<span class="iv">{{p.inv.months}}mo exit</span>{% endif %}
+        <span class="iv pill b-{{p.inv.b_dom}}" title="Days on market against this barri's own median{% if p.inv.dom_x %} ({{p.inv.dom_x}}× normal){% endif %}">
+          {{p.inv.dom or '—'}}d{% if p.inv.barri_dom %} / {{p.inv.barri_dom}}d{% endif %}</span>
+        {% if p.inv.months %}<span class="iv pill b-{{p.inv.b_months}}" title="Months of inventory in this barri: how long the exit takes">
+          {{p.inv.months}}mo exit</span>{% endif %}
+        {% if p.inv.cuts %}<span class="iv cut" title="Price cuts already taken by this seller">▼ {{p.inv.cuts}}</span>{% endif %}
         {% if p.is_rented %}<span class="iv ten">tenanted</span>{% endif %}
       </div>
       {% else %}
@@ -75,7 +75,17 @@
   {% endfor %}
 </div>
 {% if sort == 'opportunity' %}
-<div class="note" style="margin-top:18px">The score ranks <b>opportunity to investigate</b>, not return.
+<div class="ivkey">
+  <span class="ivkt">Reading the tiles</span>
+  <span class="ivk"><i class="b-good"></i>score ≥70 · ≥10% under peers · exit under 4mo · at or under the barri's normal days</span>
+  <span class="ivk"><i class="b-mid"></i>score 55–69 · within 5% of peers · 4–8mo exit · 1–2× normal days</span>
+  <span class="ivk"><i class="b-bad"></i>score &lt;55 · above peers · exit over 8mo · past 2× normal days</span>
+</div>
+<div class="note" style="margin-top:14px"><b>Days on market is banded as distance from normal, not as good or bad.</b>
+  Stock sitting at three times its barri's median is leverage for a buyer and a warning that the
+  market has already refused it at this price. The score treats that as seller pressure; the colour
+  treats it as something to check. Both are true, which is why the number stays on the tile.
+  <br><br>The score ranks <b>opportunity to investigate</b>, not return.
 It combines four things we can see: discount against true peers (same barri, type and size band,
 minimum eight of them), seller pressure (cuts made, and time on market against the barri's own
 median), exit liquidity (the barri's months of inventory) and forming competition (sale-intent
