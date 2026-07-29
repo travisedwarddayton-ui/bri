@@ -317,6 +317,62 @@ SORTS = {
 DEFAULT_SORT = "opportunity"      # investors, not shoppers
 
 
+CARD_COLS = ("property_key", "n_sources", "transaction_type", "property_type", "nom_barri",
+             "district", "postcode", "current_price", "price_per_m2", "built_m2", "rooms",
+             "baths", "days_on_market", "is_rented_with_tenants", "is_auctioned",
+             "price_cut_count", "image_count", "source_listing_ids", "street")
+
+
+def _shape_cards(lf, scores):
+    """One row shape for every surface that renders a listing card.
+
+    The grid and the saved list have to agree down to the euro. Shaping them in
+    two places is how they drift, so there is one function and both call it.
+    """
+    numc = ["current_price", "price_per_m2", "built_m2", "rooms", "baths",
+            "days_on_market", "n_sources", "price_cut_count"]
+    lf = lf.copy()
+    lf[numc] = lf[numc].fillna(0)
+    lf[["is_rented_with_tenants", "is_auctioned"]] = \
+        lf[["is_rented_with_tenants", "is_auctioned"]].fillna(False)
+    out = []
+    for i, r in lf.reset_index(drop=True).iterrows():
+        out.append(dict(id=r.property_key, operation=r.transaction_type or "sale",
+            property_type=(r.property_type or "Property").title(), price=int(r.current_price),
+            price_per_sq_m=int(r.price_per_m2), surface=int(r.built_m2), bedrooms=int(r.rooms),
+            bathrooms=int(r.baths), address=(r.nom_barri or r.district or "Barcelona"),
+            city=(r.district or "Barcelona"), postcode=(r.postcode or ""),
+            n_sources=int(r.n_sources) or 1, is_rented=bool(r.is_rented_with_tenants),
+            is_bank=bool(r.is_auctioned), price_reduced=int(r.price_cut_count) > 0,
+            dom=int(r.days_on_market), photo=_GRAD[i % len(_GRAD)],
+            n_photos=_photo_count(r.image_count, r.source_listing_ids),
+            inv=scores.get(r.property_key)))
+    return out
+
+
+def listings_by_keys(keys):
+    """Cards for an explicit set of property_keys, in the order given.
+
+    Read only, like everything else here. The saved list is the ONLY user owned
+    state in the product and it lives on the device; the server just resolves
+    ids back to live rows so a saved card carries today's price, not the price
+    on the day it was saved.
+
+    Keys that no longer resolve are dropped rather than rendered as blanks: a
+    listing can leave the scope filter or the corpus between visits, and a card
+    with an empty price is worse than one fewer card.
+    """
+    keys = [k for k in dict.fromkeys(keys or []) if k]        # de-dupe, keep order
+    if not keys:
+        return []
+    lf = _scope(_t("listings_fact", CARD_COLS))
+    lf = lf[lf.property_key.isin(set(keys))]
+    if not len(lf):
+        return []
+    cards = {c["id"]: c for c in _shape_cards(lf, investment_scores())}
+    return [cards[k] for k in keys if k in cards]
+
+
 def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
     cols = ("property_key", "n_sources", "transaction_type", "property_type", "nom_barri",
             "district", "postcode", "current_price", "price_per_m2", "built_m2", "rooms",
@@ -378,21 +434,7 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
     page = min(max(int(page or 1), 1), pages)
     start = (page - 1) * limit
     lf = lf.iloc[start:start + limit].reset_index(drop=True)
-    numc = ["current_price", "price_per_m2", "built_m2", "rooms", "baths", "days_on_market", "n_sources", "price_cut_count"]
-    lf[numc] = lf[numc].fillna(0)
-    lf[["is_rented_with_tenants", "is_auctioned"]] = lf[["is_rented_with_tenants", "is_auctioned"]].fillna(False)
-    out = []
-    for i, r in lf.iterrows():
-        out.append(dict(id=r.property_key, operation=r.transaction_type or "sale",
-            property_type=(r.property_type or "Property").title(), price=int(r.current_price),
-            price_per_sq_m=int(r.price_per_m2), surface=int(r.built_m2), bedrooms=int(r.rooms),
-            bathrooms=int(r.baths), address=(r.nom_barri or r.district or "Barcelona"),
-            city=(r.district or "Barcelona"), postcode=(r.postcode or ""),
-            n_sources=int(r.n_sources) or 1, is_rented=bool(r.is_rented_with_tenants),
-            is_bank=bool(r.is_auctioned), price_reduced=int(r.price_cut_count) > 0,
-            dom=int(r.days_on_market), photo=_GRAD[i % len(_GRAD)],
-            n_photos=_photo_count(r.image_count, r.source_listing_ids),
-            inv=scores.get(r.property_key)))
+    out = _shape_cards(lf, scores)
     # a 517-entry page dropdown is unusable, so the jump list thins out with distance:
     # every page nearby, then a coarsening ladder to the ends
     near = set(range(max(1, page - 3), min(pages, page + 3) + 1))

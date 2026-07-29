@@ -35,6 +35,60 @@
   </div>
 </div>
 <script>
+// Saved properties. The set of saved ids is the only piece of state in this product
+// that the user creates rather than the corpus supplying, so it is the only thing kept
+// on the device. Everything shown about a saved property is still read live from the
+// lakehouse: we store ids, never rows, so a saved card can never go stale or drift from
+// what the grid says about the same listing.
+//
+// Deliberately NOT written into the Bartholdi tenant: that is a read-only analytical
+// corpus and app state does not belong in it. When accounts exist this same id list
+// moves server side and no rendering code has to change.
+window.BRIFav = (function(){
+  var KEY = 'bri.saved.v1';
+  function list(){
+    try { var v = JSON.parse(localStorage.getItem(KEY) || '[]');
+          return Array.isArray(v) ? v.filter(Boolean) : []; }
+    catch(e){ return []; }                     // corrupt or blocked storage is empty, not fatal
+  }
+  function write(ids){
+    try { localStorage.setItem(KEY, JSON.stringify(ids)); } catch(e){}
+    document.dispatchEvent(new CustomEvent('bri:fav', {detail:{ids:ids}}));
+  }
+  function has(id){ return list().indexOf(id) !== -1; }
+  function toggle(id){
+    var ids = list(), i = ids.indexOf(id);
+    if(i === -1) ids.unshift(id); else ids.splice(i, 1);   // newest first
+    write(ids);
+    return i === -1;
+  }
+  function paint(root){
+    var n = list();
+    (root || document).querySelectorAll('[data-fav]').forEach(function(b){
+      var on = n.indexOf(b.getAttribute('data-fav')) !== -1;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.classList.toggle('on', on);
+      b.textContent = on ? '♥' : '♡';
+      b.title = on ? 'Remove from saved' : 'Save this property';
+    });
+    var badge = document.getElementById('favbadge');
+    if(badge){ badge.textContent = n.length || ''; badge.hidden = !n.length; }
+  }
+  // one delegated listener covers cards rendered now and cards fetched later
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('[data-fav]');
+    if(!b) return;
+    e.preventDefault(); e.stopPropagation();   // the tile is a link; saving must not navigate
+    toggle(b.getAttribute('data-fav'));
+    paint();
+  });
+  document.addEventListener('DOMContentLoaded', function(){ paint(); });
+  // a second tab saving something keeps this one honest
+  addEventListener('storage', function(e){ if(e.key === KEY) paint(); });
+  return {list:list, has:has, toggle:toggle, paint:paint,
+          replace:function(ids){ write(ids.filter(Boolean)); }};
+})();
+
 // Mobile left drawer. The nav is the same markup as the desktop sidebar, slid off-canvas
 // by CSS, so there is one navigation to maintain rather than a phone-only copy.
 (function(){

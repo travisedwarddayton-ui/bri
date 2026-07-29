@@ -1,23 +1,65 @@
 {% extends "base.html" %}
-{% block subtitle %}Favorites{% endblock %}
+{% block subtitle %}Saved{% endblock %}
 {% block main %}
-<div class="pagehead"><div><h1>Favorites</h1><div class="count">{{fav.folders|length}} folders</div></div></div>
-<div class="folders">
-  {% for f in fav.folders %}
-  <div class="folder"><div style="font-weight:600">{{f.name}}</div><div class="ct">{{f.count}} items</div></div>
-  {% endfor %}
+<div class="pagehead">
+  <div><h1>Saved</h1><div class="count" id="favcount">Reading your saved list</div></div>
+  <button class="pill-ctl" type="button" id="favclear" hidden>Clear all</button>
 </div>
-<div class="section-title">Saved properties</div>
-<div class="grid">
-  {% for p in fav['items'] %}
-  <a class="card" href="/property/{{p.id}}">
-    <div class="photo" style="background:{{p.photo}};height:150px"><span class="badge">{{p.operation}}</span></div>
-    <div class="body">
-      <div class="price">{{ money(p.price, p.currency) }}</div>
-      <div class="addr">{{p.address}}, {{p.city}}</div>
-    </div>
-  </a>
-  {% endfor %}
+
+<div class="grid" id="favgrid"></div>
+
+<div class="note" id="favempty" hidden>
+  Nothing saved yet. Tap the heart on any listing in <a href="/sourcing">Sourcing</a>
+  and it will appear here.
 </div>
-<div class="note">Backed by /api/v1/mobile/favourites/folder and /favourites/items.</div>
+
+<div class="note">
+  The saved list is held on this device, so it does not follow you between phone and laptop
+  and clearing site data clears it. Prices, verdicts and peer comparisons are read live from
+  the corpus every time this page opens, so a saved card is never a stale snapshot. A listing
+  that leaves the corpus drops out of the list rather than showing as a blank.
+</div>
+
+<script>
+// base.html defines window.BRIFav in a script tag that comes after the main content
+// block, so this cannot run at parse time. DOMContentLoaded is what makes it available.
+document.addEventListener('DOMContentLoaded', function(){
+  var grid  = document.getElementById('favgrid'),
+      count = document.getElementById('favcount'),
+      empty = document.getElementById('favempty'),
+      clear = document.getElementById('favclear');
+
+  function render(){
+    var ids = window.BRIFav.list();
+    if(!ids.length){
+      grid.innerHTML = ''; empty.hidden = false; clear.hidden = true;
+      count.textContent = 'Nothing saved';
+      return;
+    }
+    count.textContent = 'Loading ' + ids.length + '…';
+    fetch('/api/favorites?keys=' + encodeURIComponent(ids.join(',')))
+      .then(function(r){ return r.text(); })
+      .then(function(html){
+        grid.innerHTML = html;
+        var alive = Array.prototype.map.call(
+              grid.querySelectorAll('[data-fav]'),
+              function(b){ return b.getAttribute('data-fav'); });
+        // prune ids the corpus no longer resolves, so the number on screen and the
+        // number in storage cannot disagree
+        if(alive.length !== ids.length) window.BRIFav.replace(alive);
+        var dropped = ids.length - alive.length;
+        empty.hidden = alive.length > 0;
+        clear.hidden = alive.length === 0;
+        count.textContent = alive.length + ' saved' +
+          (dropped ? ' · ' + dropped + ' no longer listed' : '');
+        window.BRIFav.paint(grid);
+      })
+      .catch(function(){ count.textContent = 'Could not load the saved list'; });
+  }
+
+  clear.addEventListener('click', function(){ window.BRIFav.replace([]); render(); });
+  document.addEventListener('bri:fav', render);
+  render();
+});
+</script>
 {% endblock %}

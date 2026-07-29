@@ -106,9 +106,6 @@ ALERTS = [
     dict(id="al-3", name="Bank-owned Barcelona", operation="sale", city="Barcelona",
          bedrooms_from=None, bedrooms_to=None, min_price=None, max_price=None, new_count=9, frequency="weekly"),
 ]
-FAVORITES = dict(folders=[dict(id="f-1", name="Client: Marta", count=3), dict(id="f-2", name="Investment shortlist", count=2)],
-                 items=[BY_ID["cf-1001"], BY_ID["cf-1003"], BY_ID["cf-1005"]])
-
 NAV = [("sourcing","Sourcing","▤"),("market","Market","▦"),("map","Heat map","◈"),
        ("sources","Sources","▣"),("alerts","Alerts","◎"),("favorites","Favorites","♡"),
        ("valuation","ACM","◳"),("customer","Clients","○"),("chat","Chat","✦")]
@@ -393,7 +390,23 @@ def property_detail(pid):
 def alerts(): return render_template("alerts.html", alerts=ALERTS, active="alerts")
 
 @app.route("/favorites")
-def favorites(): return render_template("favorites.html", fav=FAVORITES, active="favorites")
+def favorites():
+    # The page ships empty and hydrates from the device. The saved SET is the only
+    # user owned state in the product, so it lives in localStorage; the rows are
+    # resolved server side against listings_fact so a saved card shows today's
+    # price and today's verdict, not a snapshot taken when it was saved.
+    return render_template("favorites.html", active="favorites")
+
+
+@app.route("/api/favorites")
+def api_favorites():
+    keys = [k for k in request.args.get("keys", "").split(",") if k.strip()][:200]
+    props = data.listings_by_keys(keys)
+    if request.args.get("format") == "json":
+        return jsonify(count=len(props), properties=props)
+    # rendered here rather than in the browser so the saved list and the grid are
+    # the same Jinja partial, not two implementations of one card
+    return render_template("_cards.html", props=props)
 
 @app.route("/valuation")
 def valuation():
@@ -436,7 +449,11 @@ def api_prop(pid): return jsonify(BY_ID.get(pid) or abort(404))
 @app.route("/api/v1/mobile/alerts-list")
 def api_alerts(): return jsonify(alerts=ALERTS)
 @app.route("/api/v1/mobile/favourites/items")
-def api_favs(): return jsonify(FAVORITES)
+def api_favs():
+    # Casafari's shape, our data. Folders were a CRM concept and this is not a CRM,
+    # so the folder list is empty rather than populated with invented client names.
+    keys = [k for k in request.args.get("keys", "").split(",") if k.strip()][:200]
+    return jsonify(folders=[], items=data.listings_by_keys(keys))
 @app.route("/api/v1/mobile/valuation", methods=["POST","GET"])
 def api_val(): return jsonify(cf_average_asking_price=6183, cf_average_closing_price=5812,
                               asking_price_comparables=COMPARABLES)
