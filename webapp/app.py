@@ -195,6 +195,28 @@ def linechart(series, labels, W=760, H=250, pl=58, pr=70, pt=16, pb=32, unit="�
     return dict(W=W,H=H,pt=pt,pb=pb,plines=polylines,yticks=yticks,xticks=xticks,hits=hits,
                 plot_top=pt,plot_bot=H-pb,trend=trend)
 
+def cutchart(bands, subject=None, W=760, rowh=44, pl=190, pr=250):
+    """Share of sellers who cut, by how long the unit was under observation.
+
+    Bar length is the share who conceded; the depth of the concession rides in the label,
+    because the two are different quantities and a single bar cannot carry both without
+    inviting the reader to add them up. The subject's own band carries the hue.
+
+    The first band is drawn even though it is near zero and unusable. It is the reason the
+    whole chart is binned: a naive read of this table says 9.6% of sellers ever cut, and
+    that band is where the 9.6% comes from. Dropping it would hide the trap.
+    """
+    mx = max((b["p_cut"] for b in bands), default=1) or 1
+    rows = []
+    for i, b in enumerate(bands):
+        w = (W - pl - pr) * b["p_cut"] / mx
+        rows.append(dict(
+            label=b["label"], y=i * rowh + 8, w=w, x=pl, tx=pl + w + 8, cy=i * rowh + 8 + 13,
+            val=(f'{b["p_cut"]:.0f}% cut · median −{b["med_cut"]}%' if b["usable"]
+                 else f'{b["n_cuts"]} of {b["n"]} · too few watched this long'),
+            emph=(subject is not None and b["label"] == subject), thin=not b["usable"]))
+    return dict(W=W, H=len(bands) * rowh + 8, rows=rows, x0=pl)
+
 def barchart(rows, W=760, rowh=40, pl=150, pr=64, signed=False, emph=None):
     # emph = labels to highlight. The dataviz "emphasis" form: one bar carries the hue,
     # the rest recede, so the reader sees the subject against its context rather than
@@ -445,11 +467,15 @@ def property_detail(pid):
     ph = data.barri_price_history(postcode=p.get("postcode")) if p else None
     ph_line = linechart({"Asking €/m²": (S2, ph["values"])}, ph["years"], W=760, H=200,
                         unit="€") if ph and len(ph["values"]) > 1 else None
+    dec = data.investment_decision(pid)
+    curve = data.cut_curve()
+    cuts = cutchart(curve, subject=(dec["concession"]["band"]["label"]
+                                    if dec and dec.get("concession") else None)) if curve else None
     return render_template("property.html", p=p, c=c, active="sourcing", bench=bench,
-                           ph=ph, ph_line=ph_line,
+                           ph=ph, ph_line=ph_line, cuts=cuts,
                            types=types, sizes=sizes, dist=dist, seq=SEQ, s1=S1, s2=S2,
                            good=GOOD, bad=BAD, comp=data.competition_set(pid),
-                           dec=data.investment_decision(pid), notes=data.chart_notes(pid),
+                           dec=dec, notes=data.chart_notes(pid),
                            expl=data.price_explanation(pid))
 
 @app.route("/alerts")

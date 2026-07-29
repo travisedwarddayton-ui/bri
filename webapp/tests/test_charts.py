@@ -588,6 +588,121 @@ def test_tenancy_adjustment_flows_into_the_reserve():
     check("vacant stock is not adjusted",
           all("adjusted" not in v["anchor_basis"] for v in untouched[:200]), True)
 
+
+# ------------------------------------------------------------- observed concession
+def test_cut_curve_matches_the_archive():
+    """Every figure in the cut curve, recomputed from lance rather than trusted."""
+    print("\nConcession · the curve is what the archive says")
+    o = raw("listing_observation", ["observed_at", "crawl_run_id", "source_listing_id",
+                                    "price", "transaction_type"])
+    a = o[o.crawl_run_id.astype(str).str.startswith("archive:") &
+          (o.transaction_type == "sale")].dropna(subset=["price"])
+    a = a.assign(ts=pd.to_datetime(a.observed_at.astype(str).str.slice(0, 19), errors="coerce"))
+    a = a.dropna(subset=["ts"]).sort_values("ts")
+    g = a.groupby("source_listing_id").agg(first=("price", "first"), last=("price", "last"),
+                                           t0=("ts", "min"), t1=("ts", "max"), n=("price", "size"))
+    g = g[g.n > 1].copy()
+    g["span"] = (g.t1 - g.t0).dt.days
+    g["chg"] = (g["last"] / g["first"] - 1) * 100
+
+    curve = data.cut_curve()
+    check("a band exists for every exposure bucket", len(curve), len(data._CUT_BANDS))
+    for b in curve:
+        mine = g[(g.span >= b["lo"]) & (g.span < b["hi"])]
+        cuts = mine[mine.chg < -0.5]
+        check(f"{b['label']}: units watched", b["n"], int(len(mine)))
+        check(f"{b['label']}: units that cut", b["n_cuts"], int(len(cuts)))
+        check(f"{b['label']}: share who cut",
+              b["p_cut"], round(len(cuts) / len(mine) * 100, 1))
+        if len(cuts):
+            check(f"{b['label']}: median cut",
+                  b["med_cut"], round(float(-cuts.chg.median()), 1))
+
+
+def test_the_exposure_bias_is_the_whole_point():
+    """Pooling every unit says sellers hold firm. They do not; the pool is short windows.
+
+    This is the finding the panel exists to carry, so it is pinned rather than described:
+    the naive pooled rate must stay far below the long-exposure rate, and the rate must
+    rise with exposure. If a future crawl changes that, the chart's whole argument has
+    changed and this should fail rather than quietly redraw.
+    """
+    print("\nConcession · pooling hides the behaviour")
+    curve = data.cut_curve()
+    pooled_n = sum(b["n"] for b in curve)
+    pooled_cuts = sum(b["n_cuts"] for b in curve)
+    naive = pooled_cuts / pooled_n * 100
+    long = [b for b in curve if b["lo"] >= 30]
+    print(f"  note  pooled across all windows: {naive:.1f}% of sellers cut")
+    print(f"  note  watched a month or more:   {sum(b['n_cuts'] for b in long) / sum(b['n'] for b in long) * 100:.1f}%")
+    check("the pooled rate understates by more than 3x",
+          sum(b["n_cuts"] for b in long) / sum(b["n"] for b in long) * 100 > naive * 3, True)
+    usable = [b for b in curve if b["usable"]]
+    check("the short band is never quoted as a rate",
+          all(b["lo"] >= 7 for b in usable), True)
+    # the cut deepens with exposure: 30-90d, 90-365d, 365+
+    deep = [b["med_cut"] for b in usable if b["lo"] >= 30]
+    check("the cut deepens the longer stock sits", deep, sorted(deep))
+
+
+def test_concession_arithmetic():
+    """The implied price and the reachability share must be checkable by hand."""
+    print("\nConcession · arithmetic on one listing")
+    s = data.investment_scores()
+    pk = next((k for k, v in s.items()
+               if v.get("dom") and 30 <= v["dom"] < 90 and v.get("ask") and v.get("reserve")), None)
+    check("a listing exists in a usable band", pk is not None, True)
+    v = s[pk]
+    c = data.concession(v["dom"], v["ask"], v["reserve"])
+    b = next(x for x in data.cut_curve() if x["lo"] <= v["dom"] < x["hi"])
+    check("band chosen by days on market", c["label"], b["label"])
+    check("implied = ask x (1 - median cut)",
+          c["implied"], int(round(v["ask"] * (1 - b["med_cut"] / 100))))
+    need = round((1 - v["reserve"] / v["ask"]) * 100, 1)
+    check("required cut = gap from ask to comparable value", c["need_pct"], need)
+    if need > 0:
+        want = int(round(sum(1 for d in b["depths"] if d >= need) / len(b["depths"]) * 100))
+        check("share = observed cuts at least that deep", c["share"], want)
+
+
+def test_thin_bands_state_nothing():
+    """'Nobody watched stock this new for long' must not read as 'sellers hold firm'."""
+    print("\nConcession · a thin band refuses to speak")
+    short = next(b for b in data.cut_curve() if b["lo"] == 0)
+    check("the under-a-week band is marked unusable", short["usable"], False)
+    check("...and it is thin because of the events, not the units",
+          short["n"] >= data._CUT_MIN_N and short["n_cuts"] < data._CUT_MIN_EVENTS, True)
+    c = data.concession(3, 500000, 450000)
+    check("a 3-day-old listing gets a thin marker", c["thin"], True)
+    check("...and no rate, implied price or share",
+          all(k not in c for k in ("p_cut", "implied", "share", "read")), True)
+
+
+def test_concession_corroborates_the_verdict():
+    """Two independent sources, one question: do they agree on what is worth pursuing?
+
+    The verdict comes from today's cross-section of asking prices. The concession comes
+    from an archive of listings that resolved between 2015 and 2024. Nothing connects
+    them in code, so agreement is evidence and disagreement would be a defect worth
+    finding.
+    """
+    print("\nConcession · agrees with the verdict it never saw")
+    s = data.investment_scores()
+    hit = {"good": [], "bad": []}
+    for v in s.values():
+        if v.get("v_band") not in hit or v.get("dom") is None or not v.get("ask"):
+            continue
+        c = data.concession(v["dom"], v["ask"], v["reserve"])
+        if c and not c.get("thin") and c.get("share") is not None:
+            hit[v["v_band"]].append(c["share"] >= 50)
+    for k in ("good", "bad"):
+        check(f"enough {k} listings to compare", len(hit[k]) > 100, True)
+    g = sum(hit["good"]) / len(hit["good"]) * 100
+    b = sum(hit["bad"]) / len(hit["bad"]) * 100
+    print(f"  note  comparable value is reachable for {g:.1f}% of good listings, {b:.1f}% of bad")
+    check("good listings are far likelier to be reachable", g > b * 3, True)
+    check("almost every good listing is reachable", g > 80, True)
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

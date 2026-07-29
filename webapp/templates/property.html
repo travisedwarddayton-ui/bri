@@ -57,6 +57,61 @@
 </div>
 {% endif %}
 
+{% if cuts and dec.concession %}
+<!-- The only place in this app that records what a seller DID rather than what they asked.
+     Kept separate from the comparable value on purpose: that is a VALUE estimate from
+     today's peers, this is a BEHAVIOUR estimate from an archive of resolved listings. Two
+     independent readings of the same question, and where they disagree is the finding. -->
+<div class="chartcard">
+  <div class="charthead">
+    <div class="ct">What sellers at this stage actually conceded
+      <span class="ctsub">— observed behaviour, not asking prices</span></div>
+    <div class="legend"><span class="lg"><i style="background:{{seq}}"></i>this listing's stage</span>
+      <span class="lg"><i style="background:{{seq}};opacity:.32"></i>other stages</span></div>
+  </div>
+  <svg viewBox="0 0 {{cuts.W}} {{cuts.H}}" preserveAspectRatio="xMidYMid meet">
+    {% for r in cuts.rows %}
+    <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"
+          fill-opacity="{{ '1' if r.emph else ('0.16' if r.thin else '0.32') }}"><title>{{r.label}}: {{r.val}}</title></rect>
+    <text class="barcat" x="{{cuts.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle"
+          style="{{ 'fill:var(--ink);font-weight:600' if r.emph }}">{{r.label}}</text>
+    <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle"
+          style="{{ 'fill:var(--muted);font-weight:400' if r.thin }}">{{r.val}}</text>
+    {% endfor %}
+  </svg>
+
+  {% if dec.concession.thin %}
+  <div class="implic">This listing has been up {{c.dom}} days, and no archived unit was watched
+    over a window that short for long enough to say anything. That is a gap in the evidence,
+    not a finding that sellers this early hold firm.</div>
+  {% else %}
+  <div class="dnums" style="margin-top:14px">
+    <div class="dnum"><span class="dl">Sellers who moved</span><b>{{ '%.0f'|format(dec.concession.p_cut) }}%</b>
+      <span class="ds">{{dec.concession.n_cuts}} of {{dec.concession.n}} units watched {{dec.concession.label}}</span></div>
+    <div class="dnum"><span class="dl">If this seller moves like the median</span>
+      <b>{{ money(dec.concession.implied,'EUR') }}</b>
+      <span class="ds">−{{dec.concession.med_cut}}% off the ask, the median observed cut at this stage</span></div>
+    {% if dec.concession.need_pct is not none %}
+    <div class="dnum"><span class="dl">Comparable value needs</span>
+      <b class="{{ 'pos' if dec.concession.share >= 50 else ('neg' if dec.concession.share < 20 else '') }}">{{ '%.0f'|format(dec.concession.need_pct) }}%</b>
+      <span class="ds">{{dec.concession.share}}% of observed cuts went that deep</span></div>
+    {% endif %}
+  </div>
+  {% if dec.concession.read %}<div class="implic">{{dec.concession.read}}</div>{% endif %}
+  {% endif %}
+
+  <div class="note sm">Every other number on this page is what somebody is <em>asking</em>. These are
+    the only ones that record what a seller <em>did</em>: 2,355 sale listings captured repeatedly
+    between 2015 and 2024, so the same unit is seen again and its price can be watched move.
+    <b>Read every rate as a floor.</b> The observation window is a sample of a listing's life, not
+    the whole life, so a unit that held its price while it was being watched may have cut the week
+    before. The first band is near zero for the same reason and is drawn rather than hidden: it is
+    where the misleading headline comes from, that only 9.6% of sellers ever cut. They do, once
+    anyone watches long enough. The dense years are 2019 to 2021, which makes this a prior about
+    how sellers behave, not a forecast of what this one will do.</div>
+</div>
+{% endif %}
+
 {% if dec.diligence %}
 <div class="chartcard">
   <div class="charthead"><div class="ct">What to establish before bidding

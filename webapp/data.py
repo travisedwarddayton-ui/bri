@@ -1899,6 +1899,134 @@ def price_explanation(pk):
                 pct=comp["vs_abs"], direction=comp["vs_dir"])
 
 
+# --------------------------------------------------------------- observed concession
+# The archival panel is the only place in this model that records what a seller DID rather
+# than what they asked. 605 captures of idealista search pages across 115 days between 2015
+# and 2024, in which the same unit is seen again: 2,355 sale units, 4.2 sightings each.
+# Everything else here, on every page, is a cross-section — one row, one moment — and a
+# cross-section cannot tell you whether a price is a position or a starting point.
+#
+# The naive read of this table is wrong, and spelling out why is the reason the estimate is
+# binned by exposure rather than reported as one number. Across all repeat-seen units only
+# 9.6% ever changed price, which says sellers hold firm. They do not. The median unit is
+# watched for three days, and nobody cuts in three days. Condition on how long the unit was
+# actually under observation and the rate inverts: 0.2% under a week, 47.5% at one to three
+# months, 56.2% past a year, and the cut deepens from 5.7% to 10.1% as it goes.
+#
+# Every rate here is a LOWER BOUND, and the UI must never drop the word. The observation
+# window is a sample of a listing's life, not the whole life, so a unit that held its price
+# while we happened to be watching may have cut the week before or the week after. What can
+# be said is "at least this many, by at least this much".
+#
+# The dense era is 2019 to 2021. That market is not this market, so this is a prior about
+# how sellers behave, not a forecast of what this seller will do.
+_CUT_BANDS = ((0, 7, "under a week"), (7, 30, "one to four weeks"),
+              (30, 90, "one to three months"), (90, 365, "three to twelve months"),
+              (365, 10 ** 6, "over a year"))
+_CUT_MIN_N = 30                 # a band with less than this states nothing
+_CUT_MIN_EVENTS = 5             # ...and neither does one with too few actual cuts
+_cut_cache = {}
+
+
+def cut_curve():
+    """Share of sellers who cut, and by how much, by days of market exposure.
+
+    Returns one row per exposure band. `usable` marks the bands with enough behind them
+    to put in front of a reader; the thin ones are still returned so the curve can be
+    drawn honestly rather than silently truncated at the interesting end.
+    """
+    hit = _cut_cache.get("curve")
+    if hit and time.time() - hit[0] < _TABLE_TTL:
+        return hit[1]
+    try:
+        o = _t("listing_observation", ("observed_at", "crawl_run_id", "source_listing_id",
+                                       "price", "transaction_type"))
+    except Exception:
+        return []
+    a = o[o.crawl_run_id.astype(str).str.startswith("archive:") &
+          (o.transaction_type == "sale")].dropna(subset=["price"])
+    if a.empty:
+        return []
+    a = a.assign(ts=pd.to_datetime(a.observed_at.astype(str).str.slice(0, 19), errors="coerce"))
+    a = a.dropna(subset=["ts"]).sort_values("ts")
+    g = a.groupby("source_listing_id").agg(first=("price", "first"), last=("price", "last"),
+                                           lo=("price", "min"), hi=("price", "max"),
+                                           t0=("ts", "min"), t1=("ts", "max"), n=("price", "size"))
+    g = g[g.n > 1].copy()
+    g["span"] = (g.t1 - g.t0).dt.days
+    # measured on the NET move from first ask to last, not on any dip in between: what a
+    # buyer negotiates against is where the price ended up, not the deepest it ever flickered
+    g["chg"] = (g["last"] / g["first"] - 1) * 100
+
+    out = []
+    for lo, hi, label in _CUT_BANDS:
+        b = g[(g.span >= lo) & (g.span < hi)]
+        if len(b) < 5:
+            continue
+        cuts = b[b.chg < -0.5]
+        depths = sorted((-cuts.chg).round(1).tolist())
+        out.append(dict(
+            lo=lo, hi=hi, label=label, n=int(len(b)), n_cuts=int(len(cuts)),
+            p_cut=round(len(cuts) / len(b) * 100, 1),
+            med_cut=round(float(-cuts.chg.median()), 1) if len(cuts) else None,
+            depths=depths,
+            usable=bool(len(b) >= _CUT_MIN_N and len(cuts) >= _CUT_MIN_EVENTS)))
+    _cut_cache["curve"] = (time.time(), out)
+    return out
+
+
+def concession(dom, ask=None, target=None):
+    """What a seller with this much exposure historically conceded, and whether a target
+    price is inside that.
+
+    The second half is the part that changes a decision. A reserve is a number until you
+    know how many sellers ever moved that far; then it is a probability. `share` is the
+    share of observed cuts in this band that went at least as deep as the target requires.
+    """
+    bands = cut_curve()
+    if dom is None or not bands:
+        return None
+    b = next((x for x in bands if x["lo"] <= dom < x["hi"]), None)
+    if not b:
+        return None
+    if not b["usable"]:
+        # named rather than hidden: "nobody has watched stock this new for long enough"
+        # is a different statement from "sellers this new do not move"
+        return dict(band=b, thin=True)
+    out = dict(band=b, thin=False, p_cut=b["p_cut"], med_cut=b["med_cut"],
+               n=b["n"], n_cuts=b["n_cuts"], label=b["label"])
+    if ask and b["med_cut"]:
+        out["implied"] = int(round(ask * (1 - b["med_cut"] / 100)))
+    if ask and target and b["depths"]:
+        need = round((1 - target / ask) * 100, 1)
+        out["need_pct"] = need
+        if need <= 0:
+            out["reach"] = "already inside the ask"
+            out["share"] = 100
+            out["read"] = ("The comparable value sits above the ask, so this price needs no "
+                           "concession to be justified against its peers.")
+        else:
+            share = sum(1 for d in b["depths"] if d >= need) / len(b["depths"])
+            out["share"] = int(round(share * 100))
+            out["reach"] = ("inside the usual concession" if share >= 0.5 else
+                            "deeper than most sellers moved" if share >= 0.2 else
+                            "deeper than almost anything observed")
+            if share >= 0.5:
+                out["read"] = (f"Reaching the comparable value needs {need:.0f}% off the ask, "
+                               f"and {out['share']}% of observed cuts at this stage went at least "
+                               f"that deep. This is an ordinary negotiation, not an exceptional one.")
+            elif share >= 0.2:
+                out["read"] = (f"Reaching the comparable value needs {need:.0f}% off the ask, "
+                               f"deeper than {100 - out['share']}% of what sellers at this stage "
+                               f"conceded. It happens, but it is not the way to bet.")
+            else:
+                out["read"] = (f"Reaching the comparable value needs {need:.0f}% off the ask, and "
+                               f"only {out['share']}% of observed cuts at this stage went that deep. "
+                               f"Expect the ask to hold above your number unless something about "
+                               f"this seller is not in the data.")
+    return out
+
+
 def investment_decision(pk):
     """Steps 4-6: exit test, reserve price, decision, diligence."""
     comp = competition_set(pk)
@@ -1939,7 +2067,24 @@ def investment_decision(pk):
         decision, why = "Investigate", "priced close to comparable stock, so the answer is in "\
                                        "what the data cannot see"
 
+    # The reserve above is a VALUE number: what this is worth against its peers. The
+    # concession is a BEHAVIOUR number from a different source entirely — what sellers with
+    # this much exposure actually conceded. Two independent estimates of the same quantity,
+    # deliberately not collapsed into one, because their disagreement is the finding: a
+    # reserve no observed seller ever reached is a reserve you will not get.
+    conc = concession(inv.get("dom"), p["price"], reserve)
+
     dili = list(_DILIGENCE_ALWAYS)
+    if conc and not conc.get("thin") and conc.get("share") is not None and conc["need_pct"] > 0:
+        if conc["share"] < 20:
+            dili.insert(0, f"Reserve is {conc['need_pct']:.0f}% below ask, and only "
+                           f"{conc['share']}% of observed cuts on stock with this much exposure "
+                           f"went that deep. Establish why this seller would, before spending "
+                           f"money on the file.")
+        elif conc["share"] >= 50:
+            dili.append(f"Reserve sits inside the usual concession for stock at this stage "
+                        f"({conc['share']}% of observed cuts reached it), so the negotiation is "
+                        f"ordinary rather than exceptional.")
     if c["tenanted"]:
         dili.insert(0, "Tenancy: contract date, rent, and whether it is subject to the rent "
                        "cap. Tenanted stock trades about 25% under vacant citywide, and the "
@@ -1957,6 +2102,7 @@ def investment_decision(pk):
                 slow=slow, months=months, m2=m2,
                 band_ppm2=int(band[1]) if band else None,
                 band_label=band[0] if band else None,
+                concession=conc,
                 diligence=dili)
 
 
@@ -2053,6 +2199,25 @@ def listing_context(pk):
             f"the comparable value; if asked whether to buy, the answer is the verdict. Never "
             f"compute a different figure from the comparables below — they are the WORKING, and "
             f"the comparable value is the CONCLUSION.")
+        cn = dec.get("concession")
+        if cn and not cn.get("thin"):
+            # The one source in this model that records what a seller DID. The analyst has to be
+            # told it is a separate reading from the comparable value, or it merges the two and
+            # reports a single number that is neither.
+            L.append(
+                f"\nOBSERVED SELLER BEHAVIOUR (a SEPARATE reading from the comparable value above, "
+                f"taken from an archive of listings watched repeatedly between 2015 and 2024 — the "
+                f"only place in this model that records what a seller DID rather than asked; never "
+                f"merge the two into one figure): among units watched {cn['label']}, "
+                f"{cn['n_cuts']} of {cn['n']} ({cn['p_cut']}%) cut their asking price, by a median "
+                f"of {cn['med_cut']}%. Applied to this ask that median is EUR {cn['implied']:,}."
+                + (f" Reaching the comparable value needs {cn['need_pct']:.0f}% off the ask, which "
+                   f"{cn['share']}% of observed cuts at this stage reached: {cn['reach']}."
+                   if cn.get("share") is not None else "")
+                + " Every rate here is a FLOOR, because each listing was watched for part of its "
+                  "life and not all of it, so say 'at least' and never state it as the true rate. "
+                  "The dense years are 2019 to 2021, so it is a prior about seller behaviour and "
+                  "not a forecast about this seller.")
 
     # who this listing actually loses to, and how fast its barri clears
     comp = competition_set(pk)
