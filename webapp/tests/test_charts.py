@@ -462,7 +462,8 @@ def test_reserve_arithmetic_and_anchor_rule():
         if abs(v["reserve"] - v["anchor_ppm2"] * v["m2"]) > 1:
             bad_math.append(pk)
         want = "cheapest quarter of peers" if v["slow"] else "peer median"
-        if v["anchor_basis"] != want:
+        # the string may carry ", adjusted for tenanted stock"; the RULE is the prefix
+        if not v["anchor_basis"].startswith(want):
             bad_rule.append(pk)
         if v["slow"] and v["months"] is not None and v["months"] <= 6:
             bad_rule.append(pk)
@@ -514,6 +515,56 @@ def test_agent_context_reserve_matches_every_surface():
         if checked == 3:
             break
     check("verified on at least three properties", checked >= 3, True)
+
+
+# ---------------------------------------------------------------- tenancy bias
+def test_tenancy_adjustment_is_measured_within_peer_groups():
+    """The tenant's discount must not read as investment value.
+
+    Before this fix tenanted stock showed a median 12.3% discount against its peers while
+    vacant showed -0.4%, and 15.1% of tenanted listings scored good against 10.6% of vacant:
+    the score was flagging an entire class as cheap because it was tenanted, which for a
+    client who buys tenanted assets is the worst error available.
+
+    The correction must come from WITHIN peer groups. Applying the citywide 31.9% gap
+    over-corrected to -28.9% and a 2.1% good rate, because most of that gap is composition —
+    tenanted stock sits in cheaper barris and different types.
+    """
+    print("\nSourcing · tenancy does not read as value")
+    lf = data._investment_frame()
+    ok = lf[(lf.peer_n >= 8) & lf.peer_med.notna()].copy()
+    f = data._tenancy_factor(ok)
+    check("factor is a discount, not a premium", 0.6 <= f <= 1.0, True)
+    check("factor is nearer the within-group 0.84 than the citywide 0.68", f > 0.75, True)
+
+    s = data.investment_scores()
+    ten = dict(zip(lf.property_key, lf.is_rented_with_tenants.fillna(False)))
+    t = [v["disc_pct"] for k, v in s.items() if ten.get(k)]
+    v = [v["disc_pct"] for k, v in s.items() if k in ten and not ten.get(k)]
+    if len(t) >= 50 and len(v) >= 50:
+        import statistics as st
+        gap = st.median(t) - st.median(v)
+        # before the fix this gap was +12.7 points in favour of tenanted stock
+        check("tenanted no longer looks systematically cheaper than vacant", gap < 5.0, True)
+        print(f"  note  median discount gap tenanted vs vacant: {gap:+.1f} points "
+              f"(was +12.7 before the adjustment)")
+
+
+def test_tenancy_adjustment_flows_into_the_reserve():
+    """A tenanted listing's reserve must use the adjusted expectation and say so."""
+    print("\nProperty · tenanted reserve is adjusted and labelled")
+    s = data.investment_scores()
+    ten = [v for v in s.values() if v.get("tenancy_adjusted")]
+    check("some tenanted stock is scored", len(ten) > 0, True)
+    if ten:
+        r = ten[0]
+        check("anchor basis names the adjustment",
+              "adjusted for tenanted stock" in r["anchor_basis"], True)
+        check("reserve still equals anchor × m²",
+              abs(r["reserve"] - r["anchor_ppm2"] * r["m2"]) <= 1, True)
+    untouched = [v for v in s.values() if not v.get("tenancy_adjusted")]
+    check("vacant stock is not adjusted",
+          all("adjusted" not in v["anchor_basis"] for v in untouched[:200]), True)
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -1259,6 +1259,29 @@ def _investment_frame():
     return lf
 
 
+@functools.lru_cache(maxsize=1)
+def _tenancy_factor_cached(key):
+    return key
+
+
+def _tenancy_factor(ok):
+    """Median tenanted/vacant price ratio across peer groups that hold BOTH classes.
+
+    Only groups with both can answer the question, because anything else compares a
+    tenanted flat in one barri to a vacant one somewhere else and calls the difference
+    tenancy. Returns 1.0 (no adjustment) when too few groups qualify to be worth trusting.
+    """
+    d = ok.assign(_ten=ok.is_rented_with_tenants.fillna(False).astype(bool))
+    g = d.groupby(["codi_barri", "ptype", "band", "_ten"], observed=True).price_per_m2.median()
+    try:
+        w = g.unstack().dropna()
+    except Exception:
+        return 1.0
+    if True not in w.columns or False not in w.columns or len(w) < 20:
+        return 1.0
+    return float((w[True] / w[False]).median())
+
+
 def investment_scores():
     """{property_key: {score, discount, pressure, liquidity, competition, ...}}"""
     lf = _investment_frame()
@@ -1266,12 +1289,29 @@ def investment_scores():
     if not len(ok):
         return {}
 
+    # TENANCY-ADJUSTED EXPECTATION. Measured before this fix, tenanted stock showed a median
+    # 12.3% "discount" against its peers while vacant showed -0.4%, and 15.1% of tenanted
+    # listings scored good against 10.6% of vacant. The score was rewarding tenanted stock
+    # for being tenanted: the peer group mixes both, and tenanted trades about a third below
+    # vacant citywide, so the tenant's discount was reading as value. For a client who buys
+    # tenanted assets that is the worst possible error, because it flags the whole class as
+    # cheap. A tenanted listing is now measured against what TENANTED stock costs.
+    # The factor is measured WITHIN peer groups, not citywide. The citywide gap is 31.9%,
+    # and applying that inside a peer group over-corrected hard: tenanted median swung from
+    # +12.3% to -28.9% and the good rate collapsed to 2.1%. Most of the citywide gap is
+    # composition — tenanted stock sits in cheaper barris and different types — so only the
+    # part that survives holding barri, type and size constant belongs in the adjustment.
+    # Across the 153 peer groups holding both classes the ratio is 0.84, a 16% discount.
+    _factor = float(min(max(_tenancy_factor(ok), 0.6), 1.0))
+    _is_ten = ok.is_rented_with_tenants.fillna(False).astype(bool)
+    ok["expected_ppm2"] = ok.peer_med * _is_ten.map({True: _factor, False: 1.0})
+
     # Value: how far BELOW its true peers, so a positive number is always the good direction.
     # It is never rendered as a bare signed percentage. "+40% vs peers" reads to most people
     # as 40% MORE expensive, which is the opposite of what it meant, and the tile said it in
     # green. Every surface now says "below peers" or "above peers" in words and picks the
     # word from the sign, so there is nothing left to misread.
-    ok["disc_pct"] = (1 - ok.price_per_m2 / ok.peer_med) * 100
+    ok["disc_pct"] = (1 - ok.price_per_m2 / ok.expected_ppm2) * 100
     disc = ok.disc_pct.clip(-40, 40)
     s_disc = (disc + 40) / 80
 
@@ -1319,16 +1359,20 @@ def investment_scores():
             # property page from a slightly different peer set (+/-25% size rather than the
             # size band), which is exactly the divergence that produced two listing counts
             # and two transaction totals earlier in this build.
-            anchor_ppm2=int(r.peer_p25 if (r.months is not None and pd.notna(r.months)
-                                           and r.months > 6) else r.peer_med),
-            anchor_basis=("cheapest quarter of peers"
-                          if (r.months is not None and pd.notna(r.months) and r.months > 6)
-                          else "peer median"),
+            anchor_ppm2=int((r.peer_p25 if (r.months is not None and pd.notna(r.months)
+                                            and r.months > 6) else r.peer_med)
+                            * (_factor if bool(r.is_rented_with_tenants) else 1.0)),
+            anchor_basis=(("cheapest quarter of peers"
+                           if (r.months is not None and pd.notna(r.months) and r.months > 6)
+                           else "peer median")
+                          + (", adjusted for tenanted stock" if bool(r.is_rented_with_tenants) else "")),
+            tenancy_adjusted=bool(r.is_rented_with_tenants),
             # multiply the ROUNDED anchor, because that is the number the page prints beside
             # it: "83 m2 x EUR 6,310/m2" has to equal it, or the reader can catch the
             # app out with a pocket calculator
-            reserve=int(round(int(r.peer_p25 if (r.months is not None and pd.notna(r.months)
-                                                 and r.months > 6) else r.peer_med)
+            reserve=int(round(int((r.peer_p25 if (r.months is not None and pd.notna(r.months)
+                                                  and r.months > 6) else r.peer_med)
+                                  * (_factor if bool(r.is_rented_with_tenants) else 1.0))
                               * r.built_m2)),
             m2=int(r.built_m2), ask=int(r.current_price) if pd.notna(r.current_price) else None,
             slow=bool(r.months is not None and pd.notna(r.months) and r.months > 6),
