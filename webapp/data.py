@@ -1211,7 +1211,17 @@ _SCORE_Q = (0.75, 0.25)
 #
 # Thresholds, and why each is where it is:
 #   10% below peers  under that the gap sits inside the noise of a median over >=8 peers
-#   8 months exit    the city runs 5.9, so 8+ is materially worse than balanced
+#   8 months exit    NEEDS REBASING. It was set when the city ran 5.9 months, so 8+ was
+#                    materially worse than balanced. The city now computes 7.7 (10,454
+#                    in-scope listings over 16,381 realised transactions, barri median 6.3),
+#                    so 8 sits just above the middle of the market and flags 48% of stock as
+#                    illiquid, while the 4-month "good" cut catches only 3%. That is the same
+#                    degenerate banding the score comment below warns about. The most likely
+#                    cause is coverage, not the market: the coordinate backfill took
+#                    codi_barri from 61% to 81.5%, which put listings into the numerator
+#                    without changing realised transactions. Confirm that before moving the
+#                    cuts, because rebasing to a number that moved for a data reason would
+#                    bake the artefact in.
 #   3x barri days    2x is ordinary (26% of stock); 3x is the tail where "the market has
 #                    already refused this at this price" becomes the likeliest reading
 VERDICTS = {
@@ -2271,6 +2281,13 @@ def absorption_by_barri(min_listings=10):
 # cannot say what it buys you is a list, not an answer.
 _SOURCE_TABLE = {
     "listings:aggregated": ("listings_fact", "Sourcing grid, ACM comps, heat map, every €/m²"),
+    # Honest about what it powers, which is nothing on screen yet. The rows are real and
+    # in the model; the year-by-year series they feed has not been built, and the current
+    # market table deliberately excludes them because an advert from 2016 is not stock
+    # anyone can bid on. Saying otherwise on the page a client reads would be the exact
+    # failure this ledger exists to catch.
+    "archive:idealista": ("listing_observation",
+                          "Nothing on screen yet — the history it feeds is not built"),
     "register:energy": ("bcn_real_estate_energy_certificate",
                         "Forward supply: intent to advertise, sale vs rent, per postcode"),
     "register:cedula": ("bcn_real_estate_certificate_occupancy",
@@ -2331,6 +2348,23 @@ _STATUS_LABEL = {"ingested": "in the model", "available": "open, not ingested ye
                  "gap_licensed": "needs a licence"}
 
 
+# Most sources own a whole table, so counting the table is the source's row count. The
+# archived idealista load is a SUBSET of the shared evidence layer, which fotocasa, pisos
+# and habitaclia also write to. Counting the table would credit idealista with all 70,067
+# of their rows, which is the kind of number that goes into a client deck and is wrong.
+_SOURCE_FILTER = {"archive:idealista": ("listing_observation", "source_id = 'idealista'")}
+
+
+def _rows_for(key, tbl):
+    if key in _SOURCE_FILTER:
+        name, where = _SOURCE_FILTER[key]
+        try:
+            return int(lance.dataset(f"{LH}/{name}.lance").count_rows(filter=where))
+        except Exception:
+            return None
+    return table_rows(tbl) if tbl else None
+
+
 def sources():
     """The source ledger with live counts, what each one powers, and what the gaps would buy."""
     s = _t("re_dim_source")
@@ -2338,7 +2372,7 @@ def sources():
     for _, r in s.iterrows():
         key = r.source_key
         tbl, powers = _SOURCE_TABLE.get(key, (None, None))
-        rows = table_rows(tbl) if tbl else None
+        rows = _rows_for(key, tbl)
         wrong = _LEDGER_WRONG.get(key)
         gap = (r.status != "ingested") or bool(wrong)
         out.append(dict(
