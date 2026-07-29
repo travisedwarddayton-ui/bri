@@ -1403,6 +1403,61 @@ _DILIGENCE_ALWAYS = [
 ]
 
 
+def market_notes():
+    """What the city-level panels imply for someone deciding where to work.
+
+    Market is the only page whose reader is not looking at one asset, so the readings are
+    about WHERE, not WHAT. Each states the number and the consequence, and each is written
+    so it stays true when the underlying figures move, because they move daily.
+    """
+    n = {}
+    try:
+        a = absorption_city()
+        fast, slow = a["fastest"][0], a["slowest"][-1]
+        n["absorption"] = (
+            f"The city carries {a['months']} months of inventory: "
+            + ("a buyer's market, so time is on your side and a slow bid costs little."
+               if a["months"] > 6 else
+               "close to balanced, so stock that is genuinely priced does move.")
+            + f" The spread is what matters though — {fast['barri']} clears in "
+              f"{fast['months']:.1f} months against {slow['barri']} at {slow['months']:.0f}. "
+              f"Buying into the second is buying an exit problem, whatever the discount says.")
+    except Exception:
+        pass
+
+    try:
+        L = listing_leads()
+        top = L[0]
+        # the pairing is the point: prospects are worth less where stock does not move
+        best_both = next((r for r in L if r["months"] and r["months"] <= 4), None)
+        n["leads"] = (
+            f"{top['barri']} has the most prospects per rival listing ({top['per_listing']}), "
+            f"from {top['expiring']} cèdules expiring and {top['in_process']} in process against "
+            f"{top['listed']} listings already competing."
+            + (f" Read it with inventory: {best_both['barri']} pairs {best_both['per_listing']} "
+               f"prospects with a {best_both['months']:.1f}-month exit, which is the combination "
+               f"worth farming — a barri rich in prospects but slow to clear wins you a mandate "
+               f"you then cannot sell." if best_both else ""))
+    except Exception:
+        pass
+
+    try:
+        p = demand_pipeline()
+        c = cedula_pipeline()
+        n["demand"] = (
+            f"{p['sale90']:,} sale-intent filings in the last 90 days, "
+            f"{p['sale_delta']:+.1f}% against the prior 90, against {p['listed']:,} listings on "
+            f"the market — {p['ratio']} forming per live listing. "
+            + ("Supply is building faster than it has surfaced, which favours a patient buyer."
+               if p["ratio"] and p["ratio"] > 0.5 else
+               "Little new supply is forming relative to what is already listed.")
+            + f" The cèdula register adds {c['expiring_12m']:,} grants expiring within twelve "
+              f"months: owners who must renew before they can legally sell.")
+    except Exception:
+        pass
+    return n
+
+
 def acm_notes(postcode="08002"):
     """What each ACM chart implies for someone deciding at this postcode.
 

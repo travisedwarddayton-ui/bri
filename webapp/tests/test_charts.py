@@ -386,6 +386,45 @@ def test_acm_notes_hold_across_postcodes():
                 bad.append(f"{pc}:{key}")
     check("no postcode emits None, nan or a zero price", bad, [])
 
+
+# ---------------------------------------------------------------- Market implications
+def test_market_notes_match_their_panels():
+    """City-level readings must quote the same figures the panels are drawn from."""
+    print("\nMarket · implication lines")
+    n = data.market_notes()
+    a = data.absorption_city()
+    L = data.listing_leads()
+    p = data.demand_pipeline()
+    c = data.cedula_pipeline()
+    check("absorption line quotes the city figure", f"{a['months']} months" in n["absorption"], True)
+    check("absorption line names the fastest barri",
+          a["fastest"][0]["barri"] in n["absorption"], True)
+    check("absorption line names the slowest barri",
+          a["slowest"][-1]["barri"] in n["absorption"], True)
+    check("absorption verdict matches the number",
+          ("buyer's market" in n["absorption"]) == (a["months"] > 6), True)
+    check("leads line names the top barri", L[0]["barri"] in n["leads"], True)
+    check("leads line quotes its ratio", str(L[0]["per_listing"]) in n["leads"], True)
+    check("demand line quotes the 90-day filings", f"{p['sale90']:,}" in n["demand"], True)
+    check("demand line quotes the expiring cedules",
+          f"{c['expiring_12m']:,}" in n["demand"], True)
+    check("supply verdict matches the ratio",
+          ("building faster" in n["demand"]) == (p["ratio"] > 0.5), True)
+
+
+def test_no_reading_contradicts_its_own_number():
+    """A reading may never say the opposite of the figure beside it. Cheap to assert,
+    and the failure it guards against — a threshold edited in one place — is silent."""
+    print("\nGuard · readings agree with their numbers")
+    n = data.market_notes()
+    a = data.absorption_city()
+    bad = []
+    if a["months"] > 6 and "balanced" in n["absorption"] and "buyer" not in n["absorption"]:
+        bad.append("absorption calls a 7+ month market balanced")
+    if a["months"] <= 6 and "buyer's market" in n["absorption"]:
+        bad.append("absorption calls a balanced market a buyer's market")
+    check("no contradiction between reading and figure", bad, [])
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

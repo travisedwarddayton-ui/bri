@@ -47,6 +47,7 @@
     {% endfor %}
   </svg>
   <div class="tip"></div>
+  {% if mn and mn.demand %}<div class="implic">{{mn.demand}}</div>{% endif %}
   <div class="note sm">Green leads blue. A notary cannot execute the deed without a valid
     <b>cèdula d'habitabilitat</b>, so grants run ahead of completions. Two forward numbers only this
     register can see: <b>{{ '{:,}'.format(ced.in_process) }}</b> applications still in process, and
@@ -95,6 +96,7 @@
       <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
+    {% if mn and mn.absorption %}<div class="implic">{{mn.absorption}}</div>{% endif %}
     <div class="note sm">Stock on the market divided by the monthly transaction rate. Days-on-market
       cannot answer this: the listings we can see are the ones that have <em>not</em> sold, so their
       DOM is a survivor statistic. Balanced is 5 to 6 months; solid bars are the slow end.</div>
@@ -111,6 +113,7 @@
       <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
+    {% if mn and mn.leads %}<div class="implic">{{mn.leads}}</div>{% endif %}
     <div class="note sm">A cèdula d'habitabilitat is legally required to sell, and it expires, so an
       expiring one is an owner who must act before they can transact. Counted per <em>competing</em>
       listing, because prospects are worth less where rivals are already thick. No owner is named:

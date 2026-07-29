@@ -360,6 +360,7 @@ def market():
     return render_template("market.html", active="market", kpis=kpis, line=line,
                            stock=stock, mombar=mombar, s3=S3,
                            ced=data.cedula_pipeline(), absorb=absorb, leads=leads,
+                           mn=data.market_notes(),
                            absorb_city=ac, lead_rows=lead_rows,
                            seq=SEQ, good=GOOD, bad=BAD, s1=S1)
 
