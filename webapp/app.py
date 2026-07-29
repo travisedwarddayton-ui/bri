@@ -14,6 +14,25 @@ import data   # read-only access to the Deathstar-Lakehouse Bartholdi RE model
 
 app = Flask(__name__)
 
+# Cache busting. Three separate changes this session rendered correctly on the server and
+# looked broken in the browser because it was still holding an older app.css: the tile
+# colours, the ask box, and the mobile verdict chips. The stylesheet is now requested with
+# its own modification time, so a changed file is a changed URL and the browser cannot
+# serve a stale one. Static files also stop being cached for an hour by default, which is
+# the wrong trade while the app is being edited live.
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+
+
+@app.context_processor
+def _asset_version():
+    import os
+    def v(path):
+        try:
+            return int(os.path.getmtime(os.path.join(app.static_folder, path)))
+        except OSError:
+            return 0
+    return dict(asset_v=v)
+
 # ---- chart colors (from the validated dataviz palette) ----
 S1, S2 = "#2a78d6", "#eb6834"      # categorical: asking / closing
 S3 = "#008300"                      # categorical slot 6, green: the forward-looking series.
