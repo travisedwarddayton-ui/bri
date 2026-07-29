@@ -329,14 +329,15 @@ def sourcing():
         page = 1
     items, pg = data.listings(op=op, q=q, limit=24, sort=sort, page=page)
     return render_template("sourcing.html", props=items, q=q, op=op, active="sourcing",
-                           pg=pg, total=data.listing_count(), sort=sort, sorts=data.SORTS)
+                           pg=pg, total=data.listing_count(), sort=sort, sorts=data.SORTS,
+                           crawled=data.last_crawl())
 
 @app.route("/market")
 def market():
     kpis = data.market_kpis()                                      # REAL, sourced per metric
-    ask_rows = data.asking_by_district()                          # REAL: fact_listing €/m²
-    ty, tc = data.tx_by_year()                                    # REAL: fact_transaction
-    mom = data.momentum_by_district()                            # REAL: signal_demand_momentum
+    ask_rows = data.asking_by_district()                          # REAL: deduped listings €/m²
+    ty, tc = data.tx_by_year()                                    # REAL: notarial register
+    mom = data.momentum_by_district()                            # REAL: 12m vs prior 12m
     # The green line is the CEDULA D'HABITABILITAT, not the energy certificate. A notary
     # cannot execute the deed without one, so grants lead completions; the energy
     # certificate leads ADVERTS, which is a different event, and it is used on the supply
@@ -543,11 +544,13 @@ AGENT_SYSTEM = (
  "THINK: reason in a logical, data-driven process. Decompose the question into its parts and, for each, "
  "identify the metric, the geography grain (city / district / barri / postcode), the time window, and which "
  "figures answer it. State an assumption only when it materially changes the answer.\n"
- "ACT: answer strictly from the DATA provided below (it came from live lakehouse tools). Never invent a "
+ "ACT: answer strictly from the DATA provided below (it was queried live). Never invent a "
  "number. Lead with the figure, then one line of why. A chart has already been drawn for the user when the "
  "data is a comparison or a trend, so do NOT describe axes or say 'see chart' — just interpret it in words. "
  "If a single figure or a definition answers the question, keep it to one or two sentences.\n"
- "GROUNDING: if a figure would need a named gap table (rent, yield, tenancy, holdings), say it is not yet "
+ "NAMES: never write a table, column or model name in your answer. Say 'de-duplicated portal listings', "
+ "'the notarial register', 'the cadastral record' instead.\n"
+ "GROUNDING: if a figure would need an unsourced feed (rent, yield, tenancy, holdings), say it is not yet "
  "sourced rather than guessing — but if the DATA holds a CLOSE substitute, give that figure first, labelled "
  "for what it is, and then name the gap. A refusal with a usable number beside it beats a bare refusal. "
  "HARD RULE: every number you write must appear verbatim in the DATA above. You may quote it, round it, or "
@@ -580,6 +583,20 @@ TOOLS = {
  "valuation": "ACM valuation for a postcode; needs postcode like 08002",
  "overview": "headline market KPIs (no chart)",
  "none": "no data tool needed; answer from the market context",
+}
+
+# TOOLS keys are the router's vocabulary and the model reads them. The reasoning trail is
+# read by a client, so the step shows what was looked up, not which function ran.
+TOOL_LABEL = {
+ "prices_by_district": "asking prices by district",
+ "momentum": "demand momentum by district",
+ "transactions_trend": "transactions per year",
+ "stock_by_type": "the market by building type",
+ "prospecting": "where to win listings, and how hard stock is to sell",
+ "demand_intent": "forming supply and sale intent by postcode",
+ "valuation": "a postcode valuation",
+ "overview": "the headline market figures",
+ "none": "nothing — answering from the standing market picture",
 }
 
 def _bar_svg(ch, title, seq=SEQ, signed=False):
@@ -798,13 +815,13 @@ def chat_stream():
 
         t0 = time.monotonic()
         tool, pc = _route(msg)
-        yield sse("step", dict(k="route", t=f"Tool selected: {tool}",
+        yield sse("step", dict(k="route", t=f"Looking up: {TOOL_LABEL.get(tool, tool)}",
                               d=TOOLS.get(tool, ""), ms=int((time.monotonic() - t0) * 1000)))
 
         t1 = time.monotonic()
         data_text, chart = _run_tool(tool, pc, msg)
         if data_text:
-            yield sse("step", dict(k="query", t="Queried the lakehouse (Bartholdi)",
+            yield sse("step", dict(k="query", t="Queried the live Barcelona data",
                                   d=data_text[:260] + ("…" if len(data_text) > 260 else ""),
                                   ms=int((time.monotonic() - t1) * 1000)))
         else:
@@ -813,7 +830,7 @@ def chat_stream():
         if chart:
             yield sse("step", dict(k="chart", t="Chart drawn", d="rendered server-side as SVG"))
 
-        ctx = ("\n\nDATA (from lakehouse tools):\n" + data_text) if data_text else ("\n\n" + data.chat_context(msg))
+        ctx = ("\n\nDATA (live):\n" + data_text) if data_text else ("\n\n" + data.chat_context(msg))
         # The forward-looking signal rides along with EVERY answer, not only when the router
         # happens to pick the demand tool. "Is this a good time to sell" routes to valuation,
         # and without this the model had the price but no idea what supply was forming.
@@ -821,8 +838,8 @@ def chat_stream():
             ctx += "\n\n" + data._intent_line()
         wire = [{"role": "system", "content": AGENT_SYSTEM + ctx}] + \
                [{"role": m["role"], "content": m["content"]} for m in conv["messages"][-6:]]
-        yield sse("step", dict(k="llm", t="Grounding the answer on qwen3-30b",
-                              d="local vLLM on the RTX 4090, streaming · forward supply signal attached"))
+        yield sse("step", dict(k="llm", t="Grounding the answer",
+                              d="runs on site, nothing leaves the building · forward supply signal attached"))
 
         t2, acc = time.monotonic(), []
         try:
@@ -876,15 +893,15 @@ def chat_listing():
         t0 = time.monotonic()
         ctx = data.listing_context(pk)
         if not ctx:
-            yield sse("token", dict(v="That listing is not in the fact table."))
+            yield sse("token", dict(v="That listing is not in the data."))
             yield sse("done", dict(chart="", ms=0))
             return
         yield sse("step", dict(k="query", t="Loaded this property and its comparables",
                               d=f"{len(ctx.splitlines())} grounded facts: own figures, postcode "
                                 f"comps, size band, building type, ACM valuation, tenanted benchmark",
                               ms=int((time.monotonic() - t0) * 1000)))
-        yield sse("step", dict(k="llm", t="Grounding the answer on qwen3-30b",
-                              d="local vLLM on the RTX 4090, streaming"))
+        yield sse("step", dict(k="llm", t="Grounding the answer",
+                              d="runs on site, nothing leaves the building"))
         wire = [{"role": "system", "content": LISTING_SYSTEM + "\n\nFACTS:\n" + ctx},
                 {"role": "user", "content": msg}]
         t1, acc = time.monotonic(), []
@@ -912,7 +929,7 @@ def chat_send():
         conv["title"] = (msg[:40] or "New chat")
     tool, pc = _route(msg)                                  # THINK: pick a data tool
     data_text, chart = _run_tool(tool, pc, msg)             # ACT: query lakehouse + draw chart
-    ctx = ("\n\nDATA (from lakehouse tools):\n" + data_text) if data_text else ("\n\n" + data.chat_context(msg))
+    ctx = ("\n\nDATA (live):\n" + data_text) if data_text else ("\n\n" + data.chat_context(msg))
     wire = [{"role": "system", "content": AGENT_SYSTEM + ctx}] + \
            [{"role": m["role"], "content": m["content"]} for m in conv["messages"][-6:]]
     try:

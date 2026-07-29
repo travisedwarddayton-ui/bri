@@ -3,7 +3,7 @@
 {% block main %}
 <div class="pagehead">
   <div><h1>Property Market Trends</h1>
-  <div class="count">Barcelona · live from Deathstar-Lakehouse (Bartholdi RE model)</div></div>
+  <div class="count">Barcelona · live from the property data model, rebuilt daily</div></div>
 </div>
 <div class="chips" style="margin-bottom:20px">
   <span class="chip on">Barcelona ▾</span>
@@ -22,7 +22,7 @@
   {% endfor %}
 </div>
 
-<!-- residential transactions per year (fact_transaction) -->
+<!-- residential transactions per year (notarial register) -->
 <div class="chartcard line-card">
   <div class="charthead"><div class="ct">Residential transactions per year
       <span class="ctsub">— realised demand against forming supply</span></div>
@@ -57,9 +57,9 @@
 </div>
 
 <div class="twocol">
-  <!-- median asking €/m² by district (fact_listing) -->
+  <!-- median asking €/m² by district (de-duplicated listings) -->
   <div class="chartcard">
-    <div class="charthead"><div class="ct">Median asking €/m² by district</div><div class="legend"><span class="lg">fact_listing</span></div></div>
+    <div class="charthead"><div class="ct">Median asking €/m² by district</div><div class="legend"><span class="lg">de-duplicated listings</span></div></div>
     <svg viewBox="0 0 {{stock.W}} {{stock.H}}" preserveAspectRatio="xMidYMid meet">
       {% for r in stock.rows %}
       <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"><title>{{r.label}}: {{r.val}}</title></rect>
@@ -68,9 +68,9 @@
       {% endfor %}
     </svg>
   </div>
-  <!-- demand momentum by district (signal_demand_momentum) -->
+  <!-- demand momentum by district: last 12m vs prior 12m, notarial register -->
   <div class="chartcard">
-    <div class="charthead"><div class="ct">Demand momentum by district</div><div class="legend"><span class="lg">12m vs prior 12m · signal</span></div></div>
+    <div class="charthead"><div class="ct">Demand momentum by district</div><div class="legend"><span class="lg">12m vs prior 12m</span></div></div>
     <svg viewBox="0 0 {{mombar.W}} {{mombar.H}}" preserveAspectRatio="xMidYMid meet">
       <line class="grid" x1="{{mombar.zero}}" x2="{{mombar.zero}}" y1="4" y2="{{mombar.H-4}}"/>
       {% for r in mombar.rows %}

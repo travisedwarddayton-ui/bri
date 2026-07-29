@@ -200,7 +200,7 @@
 <div class="twocol">
   <div class="chartcard">
     <div class="charthead"><div class="ct">Comparables used ({{v.comps|length}} nearest by size)</div>
-      <div class="legend"><span class="lg">fact_listing · deduped</span></div></div>
+      <div class="legend"><span class="lg">de-duplicated across portals</span></div></div>
     <div class="tablewrap">
     <table class="comps">
       <thead><tr><th>Location</th><th>Surface</th><th>Price</th><th>€/m²</th><th>On market</th><th>Sources</th></tr></thead>
@@ -222,8 +222,8 @@
 
 <div class="note">Every panel answers one line of the brief: pricing per zip, per square metre, per building type,
 per street, for stock bought with tenants in place, and how demand has moved. Comps at <b>postcode</b> grain from
-<b>fact_listing</b>; cadastral benchmark bridged postcode→barri via <b>re_postcode_barri</b> (≥5% share floor)
-against the <b>signal_barri_panel</b> year values.</div>
+de-duplicated portal listings; the cadastral benchmark is bridged from postcode to barri by point share
+(≥5% floor) against the cadastral value for that year.</div>
 
 <script>
 document.querySelectorAll('.line-card').forEach(function(card){

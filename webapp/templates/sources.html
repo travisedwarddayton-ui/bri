@@ -9,8 +9,8 @@
 
 <div class="kpis">
   <div class="kpi"><span class="kl">Sources mapped</span><b class="kvv">{{sm.total}}</b>
-    <span class="src">re_dim_source</span></div>
-  <div class="kpi"><span class="kl">Live in the lakehouse</span><b class="kvv">{{sm.live}}</b>
+    <span class="src">the source ledger</span></div>
+  <div class="kpi"><span class="kl">Live in the model</span><b class="kvv">{{sm.live}}</b>
     <span class="src">{{ '{:,}'.format(sm.rows) }} rows</span></div>
   <div class="kpi"><span class="kl">Open licence</span><b class="kvv">{{sm.open_}}</b>
     <span class="src">free to use</span></div>
@@ -57,9 +57,8 @@
   </div>
 </div>
 
-<div class="note">The ledger itself is a table in the lakehouse (<b>re_dim_source</b>), not a slide.
-Row counts are read straight off disk on each load rather than from the ledger's own
-<code>rows_in_lake</code> column, which had already gone stale: it reported zero against registers
-holding hundreds of thousands of rows. A source inventory that quotes a number the app is merely
-holding in memory is the failure it exists to prevent.</div>
+<div class="note">This ledger is itself part of the data model, not a slide. Row counts are measured
+on each load rather than taken from the ledger's own stored count, which had already gone stale: it
+reported zero against registers holding hundreds of thousands of rows. A source inventory that quotes
+a number the app is merely holding in memory is the failure it exists to prevent.</div>
 {% endblock %}

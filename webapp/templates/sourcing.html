@@ -9,10 +9,10 @@
       {%- if q or op -%}
         <b>{{ '{:,}'.format(pg.matched) }}</b> match{{ 'es' if pg.matched != 1 }}{% if q %} for "{{q}}"{% endif %}
       {%- else -%}
-        <b>{{ '{:,}'.format(pg.matched) }}</b> live listings
+        <b>{{ '{:,}'.format(pg.matched) }}</b> listings in scope
       {%- endif -%}
       {% if pg.matched %} · showing {{ '{:,}'.format(pg.first) }}–{{ '{:,}'.format(pg.last) }}{% endif %}
-      · {{ sorts[sort][0]|lower }} · fact_listing (deduped across portals)</div>
+      · {{ sorts[sort][0]|lower }} · de-duplicated across portals, last crawled {{ crawled }}</div>
   </div>
   <div class="headtools">
     <div class="chips">

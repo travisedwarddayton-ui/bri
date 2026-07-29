@@ -49,6 +49,28 @@ def table_rows(name):
     except Exception:
         return None
 
+
+def last_crawl():
+    """When the newest listing in the model was last seen on a portal, as plain text.
+
+    Every listing count on screen is 'as of' something, and the app used to say 'live'
+    without ever showing when. The per-row `status` column cannot carry this: it is set
+    by comparing a row's own observation timestamp against the single newest timestamp
+    in the whole crawl, to the second, so only the last page fetched is ever 'active'
+    and 14,402 of 14,458 rows read 'not_seen_last_crawl' whether or not they are still
+    advertised. Until the crawler stamps a run id, the honest statement is the corpus
+    date, not a per-listing liveness claim.
+    """
+    try:
+        s = _t("listings_fact", ("last_seen_at",)).last_seen_at.max()
+        return f"{int(s[8:10])} {_MONTHS[int(s[5:7]) - 1]} {s[:4]}"
+    except Exception:
+        return "recently"
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
 _GRAD = ["linear-gradient(135deg,#2b5bd7,#7aa2f7)", "linear-gradient(135deg,#0e7c66,#4fd1c5)",
          "linear-gradient(135deg,#8b3fbf,#e18bd6)", "linear-gradient(135deg,#d9822b,#f6c177)",
          "linear-gradient(135deg,#2f7d4f,#8fd694)", "linear-gradient(135deg,#c2410c,#fb923c)"]
@@ -262,14 +284,18 @@ def market_kpis():
     tr, tp = int(bm.tx_recent_12m.sum()), int(bm.tx_prior_12m.sum())
     delta = (tr / tp - 1) * 100 if tp else 0
     reduced = (lf.price_cut_count.fillna(0) > 0).mean() * 100
+    # "Active listings" was a claim the model cannot support: nothing here filters on
+    # liveness, and the per-row status column that looks like it could is unusable (see
+    # last_crawl). The count is what it always was, honestly labelled: residential and
+    # small-office stock, sanely priced, as of the last crawl.
     return [
-        dict(label="Median asking / m²", value=f"€{lf.price_per_m2.median():,.0f}", delta="fact_listing", tone="neutral"),
-        dict(label="Median days on market", value=f"{lf.days_on_market.median():.0f}", delta="fact_listing", tone="neutral"),
-        dict(label="Active listings", value=f"{len(lf):,}",
-             delta=f"in scope, of {len(raw):,} deduped", tone="neutral"),
-        dict(label="Listings price-reduced", value=f"{reduced:.0f}%", delta="fact_listing", tone="bad"),
-        dict(label="Transactions (12m)", value=f"{tr:,}", delta="fact_transaction", tone="neutral"),
-        dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="signal_demand_momentum", tone="good" if delta >= 0 else "bad"),
+        dict(label="Median asking / m²", value=f"€{lf.price_per_m2.median():,.0f}", delta="de-duplicated listings", tone="neutral"),
+        dict(label="Median days on market", value=f"{lf.days_on_market.median():.0f}", delta="de-duplicated listings", tone="neutral"),
+        dict(label="Listings in scope", value=f"{len(lf):,}",
+             delta=f"of {len(raw):,} de-duplicated, as of {last_crawl()}", tone="neutral"),
+        dict(label="Listings price-reduced", value=f"{reduced:.0f}%", delta="de-duplicated listings", tone="bad"),
+        dict(label="Transactions (12m)", value=f"{tr:,}", delta="notarial register", tone="neutral"),
+        dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="12m vs prior 12m", tone="good" if delta >= 0 else "bad"),
     ]
 
 def asking_by_district():
@@ -713,7 +739,9 @@ def chat_context(user_msg=""):
         "Answer ONLY from the live data below or from figures the user gives. If a number is not "
         "here or would need a gap table, say so plainly. Be concise and quantitative. No markdown headers.",
         "",
-        "LIVE DATA (Deathstar-Lakehouse, Bartholdi tenant; read-only):",
+        "LIVE DATA (read-only). Never name a table, column or model in your answer; "
+        "describe the source in plain words, e.g. 'de-duplicated portal listings' or "
+        "'the notarial register':",
         "Market KPIs: " + " | ".join(f"{k['label']} = {k['value']} ({k['delta']})" for k in kp),
         # named explicitly, because the model answered the citywide median with a district
         # figure and called it citywide
@@ -724,7 +752,7 @@ def chat_context(user_msg=""):
         _intent_line(),
         "Geography: 1 city > 10 districts > 73 barris > 1068 sections; postcode is a weighted BRIDGE, not a level.",
         "ACM valuation is composed live at POSTCODE grain: median asking comps vs cadastral (bridged to "
-        "barris), asking/cadastral ~6x is the Barcelona norm (signal_price_to_value).",
+        "barris), asking/cadastral ~6x is the Barcelona norm.",
         "Named data GAPS (no source yet, so cannot answer): " + ", ".join(x["entity"] for x in g) + ".",
     ]
     m = _re.search(r"\b(08\d{3})\b", user_msg or "")
@@ -851,8 +879,8 @@ def _type_label(v):
 #
 # Three choices worth stating, because each changes the number:
 #
-# 1. RESAMPLE CLUSTERS, NOT ROWS. listings_fact holds 12,998 in-scope rows across
-#    6,358 distinct block_keys, and block_key is street + area bucket + floor,
+# 1. RESAMPLE CLUSTERS, NOT ROWS. listings_fact holds 12,987 in-scope rows across
+#    6,352 distinct block_keys, and block_key is street + area bucket + floor,
 #    which resolves to a single physical unit about 86% of the time. Two rows in
 #    one block are usually the same flat on two portals that survived dedup, so
 #    they are not independent evidence. Resampling rows would narrow every
@@ -1791,7 +1819,7 @@ def listing_context(pk):
     c = property_charts(pk)
     if not p or not c:
         return None
-    L = [f"THE LISTING (property_key {pk}, one physical asset deduped across "
+    L = [f"THE LISTING (reference {pk}, one physical asset de-duplicated across "
          f"{p['n_sources']} portal listing(s)):",
          f"- {p['property_type']} in {p['barri']}, {p['district']}, postcode {p['postcode']}",
          f"- asking EUR {p['price']:,} for {p['surface']} m2 = EUR {p['ppm2']:,}/m2, "
@@ -1907,7 +1935,7 @@ def listing_context(pk):
         if len(mb) and pd.notna(mb.iloc[0].codi_barri):
             sim = similar_barris(int(mb.iloc[0].codi_barri), k=4)
             if sim:
-                L.append("\nMARKETS THAT TRADE LIKE THIS BARRI (embedding similarity over written "
+                L.append("\nMARKETS THAT TRADE LIKE THIS BARRI (matched on the meaning of written "
                          "market profiles; those profiles are built from transaction VOLUME and "
                          "MOMENTUM, so this is similarity of demand REGIME, not of character, "
                          "price or building stock — quote the numbers, not the resemblance): "
@@ -2266,16 +2294,16 @@ _SOURCE_TABLE = {
 # than one that has none.
 _LEDGER_WRONG = {
     "opendata:demografia":
-        "Ledger says population and household structure. The table it maps to holds a written "
-        "market profile and an embedding, which is what powers comparable-market search. No "
-        "population or household data is in the lakehouse.",
+        "Ledger says population and household structure. What it actually maps to is a written "
+        "market profile per barri, which is what powers comparable-market search. No population "
+        "or household data is held.",
     "opendata:mercat":
         "Ledger says a second-hand asking series. No asking price SERIES exists anywhere in "
         "the model: every listing observation sits inside one crawl window, which is the same "
         "reason price evolution is unanswerable today.",
 }
-_PROFILE_REAL = ("re_barri_profile", "Comparable-market search: written barri profiles and "
-                 "their 2048-dim embeddings")
+_PROFILE_REAL = ("re_barri_profile", "Comparable-market search: written barri profiles matched "
+                 "on meaning, not on keywords")
 _GAP_UNLOCKS = {
     "curated:Portal closing prices":
         "Closing prices, 7+ years. Unlocks true price EVOLUTION and the asking-to-achieved "
@@ -2294,6 +2322,15 @@ _GAP_UNLOCKS = {
 }
 
 
+# The ledger stores its grain and status as the model's own identifiers. They are read by a
+# client, so they are shown as words. Anything unmapped falls through unchanged rather than
+# being hidden, which is how a new source announces itself instead of rendering blank.
+_GRAIN_LABEL = {"seccio_censal": "census section", "codi_barri": "barri",
+                "codi_postal": "postcode", "address": "address", "barri": "barri"}
+_STATUS_LABEL = {"ingested": "in the model", "available": "open, not ingested yet",
+                 "gap_licensed": "needs a licence"}
+
+
 def sources():
     """The source ledger with live counts, what each one powers, and what the gaps would buy."""
     s = _t("re_dim_source")
@@ -2305,21 +2342,23 @@ def sources():
         wrong = _LEDGER_WRONG.get(key)
         gap = (r.status != "ingested") or bool(wrong)
         out.append(dict(
-            key=key, name=r["name"], provider=r.provider, domain=r.domain, grain=r.grain,
+            key=key, name=r["name"], provider=r.provider, domain=r.domain,
+            grain=_GRAIN_LABEL.get(r.grain, r.grain),
             carries=r.what_it_carries, licence=r.licence,
-            status=("not in the lake" if wrong else r.status),
+            status=("not held" if wrong else _STATUS_LABEL.get(r.status, r.status)),
             table=tbl, rows=rows, powers=powers, mismatch=wrong,
             unlocks=_GAP_UNLOCKS.get(key) if gap else None,
             live=bool(rows), gap=gap))
     # the profile table earns its own row: it is genuinely used, just not by the source the
     # ledger attached it to
-    out.append(dict(key="derived:barri_profile", name="Barri market profiles + embeddings",
-                    provider="derived, Qwen3-Embedding-8B", domain="similarity", grain="barri",
-                    carries="written market profile per barri and its 2048-dim vector",
-                    licence="open", status="ingested", table=_PROFILE_REAL[0],
+    out.append(dict(key="derived:barri_profile", name="Barri market profiles",
+                    provider="derived on site", domain="similarity", grain="barri",
+                    carries="a written market profile per barri, and its meaning made searchable",
+                    licence="open", status=_STATUS_LABEL["ingested"], table=_PROFILE_REAL[0],
                     rows=table_rows(_PROFILE_REAL[0]), powers=_PROFILE_REAL[1],
                     mismatch=None, unlocks=None, live=True, gap=False))
-    order = {"ingested": 0, "available": 1, "gap_licensed": 2, "not in the lake": 3}
+    order = {_STATUS_LABEL["ingested"]: 0, _STATUS_LABEL["available"]: 1,
+             _STATUS_LABEL["gap_licensed"]: 2, "not held": 3}
     return sorted(out, key=lambda r: (order.get(r["status"], 9), -(r["rows"] or 0)))
 
 
@@ -2576,15 +2615,15 @@ def acm_valuation(postcode="08002", subject_m2=None):
     def e(x): return f"€{x:,.0f}"
     span_txt = ", ".join(f"{d['barri']} {d['share']}%" for d in span) or "n/a"
     est_steps = [
-        f"Pull residential SALE comparables at postcode {postcode} (fact_listing, deduped across portals): N = {n}.",
+        f"Pull residential SALE comparables at postcode {postcode} (de-duplicated across portals): N = {n}.",
         f"Median asking price per m² = {e(med)}/m² (middle-50% {e(p25)}–{e(p75)}/m²).",
         f"Estimated value = subject size × median €/m² = {subj} m² × {e(med)}/m² = {e(est)}.",
         f"Confidence range from the comps' inter-quartile spread: {e(low)} – {e(high)}.",
     ]
     if wcad:
-        est_steps.append(f"Cadastral benchmark: postcode {postcode} bridges (re_postcode_barri, ≥5% share) to "
-                         f"{span_txt} → weighted cadastral {e(wcad)}/m² (panel yr {vyear}). "
-                         f"asking/cadastral = {ratio:.1f}× (signal_price_to_value; ~6× is the Barcelona norm).")
+        est_steps.append(f"Cadastral benchmark: postcode {postcode} bridges by point share (≥5%) to "
+                         f"{span_txt} → weighted cadastral {e(wcad)}/m² ({vyear} values). "
+                         f"asking/cadastral = {ratio:.1f}× (~6× is the Barcelona norm).")
     conf_steps = [
         f"Comparable count N = {n} (postcode grain).",
         f"Price-per-m² dispersion: CoV = std/mean = {std:.0f}/{mean:.0f} = {cov:.0f}%.",
