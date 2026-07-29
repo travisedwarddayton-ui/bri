@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Accuracy tests for every graph in the app.
+
+Each test recomputes the figure INDEPENDENTLY from the lakehouse — a second path to the
+same number — and asserts the app agrees. A test that called the same function it is
+testing would only prove the function is deterministic, which is not the question. So the
+comparisons here go back to lance and pandas directly wherever it is practical.
+
+Run:  ~/reversing/bri/.venv/bin/python tests/test_charts.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+
+import lance
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import data  # noqa: E402
+
+LH = data.LH
+FAIL = []
+
+
+def check(name, got, want, tol=0.0):
+    """tol is absolute; 0 means exact."""
+    ok = (abs(got - want) <= tol) if isinstance(want, (int, float)) and want is not None else got == want
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}: got {got!r} want {want!r}"
+          + (f" (±{tol})" if tol else ""))
+    if not ok:
+        FAIL.append(name)
+
+
+def raw(table, cols=None):
+    return lance.dataset(f"{LH}/{table}.lance").to_table(columns=cols).to_pandas()
+
+
+# ---------------------------------------------------------------- Market page
+def test_transactions_per_year():
+    """The line must be RESIDENTIAL only. It used to sum every typology, so 2025 read
+    26,192 against a residential 16,645, the balance being parking spaces."""
+    print("\nMarket · residential transactions per year")
+    t = raw("re_transactions", ["any", "nombre", "suppressed", "tipologia_desc"])
+    res = t[(t.suppressed == False) &
+            t.tipologia_desc.fillna("").str.contains("esidencial", case=False)]
+    want = int(res[res["any"] == 2025].nombre.sum())
+    years, vals = data.tx_by_year()
+    check("2025 residential", vals[years.index("2025")], want)
+    # and prove the contamination would have been visible
+    allt = int(t[(t.suppressed == False) & (t["any"] == 2025)].nombre.sum())
+    print(f"  note  all typologies would give {allt:,}, a {allt/want-1:+.0%} inflation")
+    check("excludes parking", vals[years.index("2025")] != allt, True)
+
+
+def test_cedula_line():
+    print("\nMarket · cedules granted per year")
+    c = raw("bcn_real_estate_certificate_occupancy", ["municipi", "data_resolucio"])
+    c = c[c.municipi == "Barcelona"]
+    d = pd.to_datetime(c.data_resolucio.astype(str).str.slice(0, 10), errors="coerce").dropna()
+    want = int((d.dt.year == 2025).sum())
+    got = data.cedula_yearly()
+    check("2025 grants", got["granted"][got["years"].index("2025")], want)
+
+
+def test_absorption():
+    """months of inventory = live stock / (transactions per month)."""
+    print("\nMarket · absorption")
+    a = data.absorption_city()
+    check("months = listings / (tx/12)", round(a["listings"] / (a["tx12m"] / 12), 1),
+          a["months"], tol=0.05)
+    rows = data.absorption_by_barri()
+    r = rows[0]
+    check(f"barri {r['barri']}", round(r["listings"] / (r["tx12m"] / 12), 1), r["months"], tol=0.05)
+
+
+def test_leads():
+    """prospects per rival listing = (expiring + in process) / listings."""
+    print("\nMarket · listing prospects")
+    ced = raw("re_cedula_barri", ["codi_barri", "in_process", "expiring"])
+    rows = data.listing_leads()
+    r = rows[0]
+    src = ced[ced.codi_barri == r["codi_barri"]].iloc[0]
+    check("expiring matches source", r["expiring"], int(src.expiring))
+    check("in_process matches source", r["in_process"], int(src.in_process))
+    check("ratio", round((r["expiring"] + r["in_process"]) / r["listed"], 2), r["per_listing"],
+          tol=0.01)
+
+
+# ---------------------------------------------------------------- Heat map
+def test_map_barri_ppm2():
+    print("\nHeat map · median €/m² by barri")
+    cells = data.map_barri("ppm2")
+    code, cell = next(iter(cells.items()))
+    lf = data._scope(data._t("listings_fact", ("codi_barri", "transaction_type", "property_type",
+                                               "price_per_m2", "built_m2")))
+    sub = lf[(lf.transaction_type == "sale") & (lf.codi_barri == code)]
+    check(f"barri {code} median", cell["value"], round(float(sub.price_per_m2.median()), 1),
+          tol=0.6)
+    check(f"barri {code} n", cell["n"], len(sub))
+    check("min cell size honoured", all(v["n"] >= data.MIN_CELL for v in cells.values()), True)
+
+
+def test_map_intent_postcode():
+    print("\nHeat map · sale intent per postcode")
+    pts = data.map_postcode("intent_ratio")
+    rows = {r["postcode"]: r for r in data.intent_by_postcode()}
+    p = pts[0]
+    check(f"{p['postcode']} ratio", p["value"], rows[p["postcode"]]["ratio"], tol=0.01)
+
+
+# ---------------------------------------------------------------- ACM page
+def test_acm_valuation():
+    print("\nACM · valuation at 08002")
+    v = data.acm_valuation("08002")
+    lf = data._t("listings_fact", ("postcode", "transaction_type", "price_per_m2", "built_m2"))
+    c = lf[(lf.postcode == "08002") & (lf.transaction_type == "sale") &
+           (lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000) & (lf.built_m2 > 20)]
+    check("n comps", v["n_comps"], len(c))
+    check("median €/m²", v["median_ppm2"], round(float(c.price_per_m2.median())))
+    check("estimate = m² × median", v["estimate"],
+          round(v["subject_m2"] * v["median_ppm2"], -3), tol=1000)
+    check("IQR low < estimate < high", v["low"] <= v["estimate"] <= v["high"], True)
+
+
+# ---------------------------------------------------------------- Property page
+PK = "3cd3d8f8ea76faa2a5928d25"
+
+
+def test_competition_set():
+    print("\nProperty · competition set")
+    c = data.competition_set(PK)
+    lf = data._scope(data._t("listings_fact", ("property_key", "codi_barri", "property_type",
+                                               "price_per_m2", "built_m2")))
+    me = lf[lf.property_key == PK].iloc[0]
+    lo, hi = me.built_m2 * 0.75, me.built_m2 * 1.25
+    rivals = lf[(lf.codi_barri == me.codi_barri) & (lf.property_type == me.property_type) &
+                (lf.built_m2.between(lo, hi)) & (lf.property_key != PK)]
+    check("rival count", c["n_rivals"], len(rivals))
+    check("rival median", c["rival_median"], int(rivals.price_per_m2.median()))
+    check("rank = cheaper + 1", c["rank"],
+          int((rivals.price_per_m2 < me.price_per_m2).sum()) + 1)
+    check("direction", c["vs_dir"], "above" if me.price_per_m2 > rivals.price_per_m2.median() else "below")
+
+
+def test_investment_score_bounds():
+    print("\nSourcing · investment score")
+    s = data.investment_scores()
+    vals = [v["score"] for v in s.values()]
+    check("all scores within 0-100", min(vals) >= 0 and max(vals) <= 100, True)
+    bands = {v["v_band"] for v in s.values()}
+    check("verdict bands are the three expected", bands <= {"good", "mid", "bad"}, True)
+    # discount sign convention: positive must mean CHEAPER than peers
+    v = max(s.values(), key=lambda x: x["disc_pct"])
+    check("positive disc_pct means below peers", v["disc_dir"], "below")
+
+
+def test_decision_reserve():
+    print("\nProperty · decision and reserve")
+    d = data.investment_decision(PK)
+    check("reserve = anchor €/m² × m²", d["reserve"], int(d["anchor_ppm2"] * d["m2"]), tol=1)
+    check("gap = reserve - ask", d["gap"], d["reserve"] - d["ask"])
+    check("slow barri uses the quartile anchor",
+          d["anchor_basis"], "cheapest quarter of rivals" if d["slow"] else "rival median")
+    check("decision is one of three", d["decision"] in ("Bid", "Investigate", "Pass"), True)
+
+
+def test_no_fabricated_price_history():
+    """There is no asking-price series in this model, so nothing may claim one."""
+    print("\nGuard · no price history exists to plot")
+    o = raw("listing_observation", ["observed_at"])
+    span = pd.to_datetime(o.observed_at.astype(str).str.slice(0, 19), errors="coerce")
+    hours = (span.max() - span.min()).total_seconds() / 3600
+    print(f"  note  every observation sits inside {hours:.1f} hours")
+    check("observation window under 14 days", hours < 24 * 14, True)
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        try:
+            t()
+        except Exception:
+            FAIL.append(t.__name__)
+            print(f"  ERROR in {t.__name__}")
+            traceback.print_exc(limit=2)
+    print(f"\n{'=' * 60}\n{len(tests)} groups run · "
+          + (f"{len(FAIL)} FAILING: {FAIL}" if FAIL else "all assertions passed"))
+    sys.exit(1 if FAIL else 0)

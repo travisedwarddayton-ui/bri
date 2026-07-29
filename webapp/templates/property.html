@@ -2,6 +2,67 @@
 {% block subtitle %}Property{% endblock %}
 {% block main %}
 <a class="back" href="/sourcing">← Back to sourcing</a>
+
+{% if dec %}
+<!-- The decision, and the number you would bid. An investor never decides "77 out of 100". -->
+<div class="decide b-{{ 'good' if dec.decision=='Bid' else ('mid' if dec.decision=='Investigate' else 'bad') }}">
+  <div class="dhead">
+    <span class="ddot"></span>
+    <b class="dverdict">{{dec.decision}}</b>
+    <span class="dwhy">{{dec.why}}</span>
+  </div>
+  <div class="dnums">
+    <div class="dnum"><span class="dl">Asking</span><b>{{ money(dec.ask,'EUR') }}</b>
+      <span class="ds">€{{ '{:,}'.format(p.ppm2) }}/m²</span></div>
+    <div class="dnum"><span class="dl">Reserve</span><b>{{ money(dec.reserve,'EUR') }}</b>
+      <span class="ds">{{dec.m2}} m² × €{{ '{:,}'.format(dec.anchor_ppm2) }}/m² · {{dec.anchor_basis}}</span></div>
+    <div class="dnum"><span class="dl">Move required</span>
+      <b class="{{ 'neg' if dec.gap < 0 else 'pos' }}">{{ '%+.0f'|format(dec.gap_pct) }}%</b>
+      <span class="ds">{{ money(dec.gap|abs,'EUR') }} {{ 'below the ask' if dec.gap < 0 else 'of headroom' }}</span></div>
+    {% if dec.months %}<div class="dnum"><span class="dl">Exit</span><b>{{ '%.1f'|format(dec.months) }} mo</b>
+      <span class="ds">{{ 'slow, so the anchor is the quartile' if dec.slow else 'inventory in this barri' }}</span></div>{% endif %}
+  </div>
+  <div class="dnote">The reserve is comparable evidence only. It carries no yield and no return:
+    rent is not sourced, closing prices are not sourced, and condition is not visible. Treat it as
+    the level the market already supports, then diligence decides the rest.</div>
+</div>
+
+{% if expl %}
+<!-- Why is it priced there: the step that changes the decision -->
+<div class="chartcard">
+  <div class="charthead">
+    <div class="ct">Why is it priced {{expl.direction}} its peers?
+      <span class="ctsub">— two explanations, opposite actions</span></div>
+    <div class="legend"><span class="lg">{{expl.pct}}% {{expl.direction}} comparable stock</span></div>
+  </div>
+  <div class="hyp">
+    <div class="hcol {{ 'lean' if expl.lean=='mispriced' }}">
+      <div class="hh"><b>Mispriced</b><span>seller optimism, thin marketing, no urgency — an opportunity if they can be moved</span></div>
+      {% if expl.for_h1 %}<ul>{% for x in expl.for_h1 %}<li>{{x}}</li>{% endfor %}</ul>
+      {% else %}<p class="hnone">nothing in the data points this way</p>{% endif %}
+    </div>
+    <div class="hcol {{ 'lean' if expl.lean=='quality' }}">
+      <div class="hh"><b>Unobserved quality</b><span>genuinely better or worse — correctly priced, nothing to win</span></div>
+      {% if expl.for_h2 %}<ul>{% for x in expl.for_h2 %}<li>{{x}}</li>{% endfor %}</ul>
+      {% else %}<p class="hnone">nothing in the data points this way</p>{% endif %}
+    </div>
+  </div>
+  <div class="note sm">Condition, floor, lift, orientation and legal state are invisible to every
+    portal, so this cannot be settled from data alone — it decides <em>whether the viewing is worth
+    booking</em>. A genuinely superior asset usually carries more distribution and more photography,
+    not less, which is why portal count and presentation are evidence here rather than trivia.</div>
+</div>
+{% endif %}
+
+{% if dec.diligence %}
+<div class="chartcard">
+  <div class="charthead"><div class="ct">What to establish before bidding
+      <span class="ctsub">— generated from what the model cannot see</span></div></div>
+  <ol class="dili">{% for x in dec.diligence %}<li>{{x}}</li>{% endfor %}</ol>
+</div>
+{% endif %}
+{% endif %}
+
 <div class="detail">
   <div>
     <div class="detail-photo" style="background:{{p.photo}}">

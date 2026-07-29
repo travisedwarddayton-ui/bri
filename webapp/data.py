@@ -1378,6 +1378,138 @@ def competition_set(pk, size_tol=0.25):
         undercut_price=int(rivals.price_per_m2.quantile(0.25) * float(r.built_m2)))
 
 
+"""The decision, not the score.
+
+An investor never decides "77 out of 100". They pass, they view, or they bid at a number.
+So this terminates in one of those three with a reserve price attached, and every step has
+to earn its place by changing that number.
+
+  1 comparable value   the tightest grain that still has evidence
+  2 locate the ask     effect size in euros and percentile, not a p-value
+  3 EXPLAIN THE GAP    mispricing or unobserved quality: opposite actions, and the step
+                       nothing else in this app performs
+  4 exit test          discount required rises with months of inventory
+  5 reserve price      the number you would actually bid
+  6 diligence          questions generated from what we cannot see
+
+What it cannot produce, and says so: yield (rent is unsourced and portal asking rents are
+legally invalid here), any return or IRR (no closing prices), and condition (the largest
+unobserved variable in price). Relative value and a reserve, never a return.
+"""
+_DILIGENCE_ALWAYS = [
+    "Condition and any works needed: the model cannot see inside.",
+    "Floor, lift, orientation and light: none of these are published and all move price.",
+    "Charges, arrears and the community's state: invisible to every portal.",
+]
+
+
+def price_explanation(pk):
+    """Step 3. Two hypotheses explain a price away from peers, and they lead opposite ways.
+
+      H1 MISPRICED        seller optimism, weak marketing, no urgency -> an opportunity
+      H2 UNOBSERVED       genuinely better or worse -> correctly priced, nothing to win
+
+    The data discriminates partially and the evidence is listed rather than summarised into
+    a number, because the reader has to weigh it against a viewing we cannot do for them.
+    A genuinely superior asset usually carries MORE distribution and photography, not less,
+    which is what makes portal count and photo count evidence here rather than trivia.
+    """
+    comp = competition_set(pk)
+    inv = investment_scores().get(pk)
+    p = property_detail(pk)
+    if not comp or not p or comp["n_rivals"] < 5:
+        return None
+    dearer = comp["vs_dir"] == "above"
+    dom_x = (comp["dom"] / comp["rival_dom"]) if (comp["dom"] and comp["rival_dom"]) else None
+    cuts = (inv or {}).get("cuts", 0)
+
+    for_h1, for_h2 = [], []
+    if dom_x and dom_x >= 2:
+        for_h1.append(f"listed {comp['dom']} days against a rival median of {comp['rival_dom']} "
+                      f"({dom_x:.1f}x): the market has already answered at this price")
+    elif dom_x and dom_x <= 0.6:
+        for_h2.append(f"only {comp['dom']} days on market against a rival median of "
+                      f"{comp['rival_dom']}: too early to read anything into the price")
+    if dearer and not cuts and dom_x and dom_x >= 2:
+        for_h1.append("no price cut yet despite the time elapsed: the seller has not listened")
+    if cuts:
+        for_h1.append(f"{cuts} price cut{'s' if cuts > 1 else ''} already taken: the seller moves")
+    if p["n_sources"] == 1:
+        for_h1.append("carried by a single portal: thin marketing, not a premium campaign")
+    elif p["n_sources"] >= 3:
+        for_h2.append(f"carried by {p['n_sources']} portals: fully marketed, so the price has "
+                      f"been tested widely")
+    if not p.get("n_photos"):
+        for_h1.append("no photography captured: poorly presented stock often prices badly")
+    if p.get("energy"):
+        for_h2.append(f"energy rating {p['energy']} is published, which is what a prepared "
+                      f"seller does")
+    if comp["n_rivals"] < 12:
+        for_h2.append(f"only {comp['n_rivals']} true rivals, so the comparable median is itself "
+                      f"thin evidence")
+
+    lean = ("mispriced" if len(for_h1) > len(for_h2) else
+            "quality" if len(for_h2) > len(for_h1) else "unclear")
+    return dict(dearer=dearer, lean=lean, for_h1=for_h1, for_h2=for_h2,
+                pct=comp["vs_abs"], direction=comp["vs_dir"])
+
+
+def investment_decision(pk):
+    """Steps 4-6: exit test, reserve price, decision, diligence."""
+    comp = competition_set(pk)
+    inv = investment_scores().get(pk)
+    p = property_detail(pk)
+    c = property_charts(pk)
+    if not comp or not p or not c or comp["n_rivals"] < 5:
+        return None
+    m2 = p["surface"]
+    months = comp["months"]
+    band = next(((k, v) for k, v, _n, mine in c["by_size"] if mine), None)
+
+    # Anchor: the peer median normally, the cheapest quartile where the exit is slow, because
+    # in an illiquid barri you are buying the right to wait and that has to be paid for.
+    slow = months is not None and months > 6
+    anchor_ppm2 = comp["undercut_to"] if slow else comp["rival_median"]
+    reserve = int(anchor_ppm2 * m2)
+    gap = reserve - p["price"]
+    gap_pct = round(gap / p["price"] * 100, 1)
+
+    if comp["vs_dir"] == "below" and comp["vs_abs"] >= 10 and not slow:
+        decision, why = "Bid", (f"already {comp['vs_abs']}% below comparable stock with a "
+                                f"{months:.0f}-month exit")
+    elif comp["vs_dir"] == "below" and comp["vs_abs"] >= 10:
+        decision, why = "Investigate", (f"{comp['vs_abs']}% below peers, but the barri needs "
+                                        f"{months:.0f} months to clear, so the discount is "
+                                        f"paying for exit risk")
+    elif comp["vs_dir"] == "above" and comp["vs_abs"] >= 15:
+        decision, why = "Pass", (f"asks {comp['vs_abs']}% above comparable stock; it would take "
+                                 f"a {abs(gap_pct):.0f}% move to reach the level rivals are "
+                                 f"already at")
+    else:
+        decision, why = "Investigate", "priced close to comparable stock, so the answer is in "\
+                                       "what the data cannot see"
+
+    dili = list(_DILIGENCE_ALWAYS)
+    if c["tenanted"]:
+        dili.insert(0, "Tenancy: contract date, rent, and whether it is subject to the rent "
+                       "cap. Tenanted stock trades about 25% under vacant citywide, and the "
+                       "terms are the reason.")
+    if slow:
+        dili.append(f"Exit: {months:.0f} months of inventory here. Ask what has actually sold "
+                    f"in this barri in the last quarter, not what is listed.")
+    if comp["rival_cut_share"] >= 35:
+        dili.append(f"{comp['rival_cut_share']}% of rivals have already cut, so expect to be "
+                    f"negotiating against sellers who are already moving.")
+
+    return dict(decision=decision, why=why, reserve=reserve, ask=p["price"],
+                gap=gap, gap_pct=gap_pct, anchor_ppm2=int(anchor_ppm2),
+                anchor_basis=("cheapest quarter of rivals" if slow else "rival median"),
+                slow=slow, months=months, m2=m2,
+                band_ppm2=int(band[1]) if band else None,
+                band_label=band[0] if band else None,
+                diligence=dili)
+
+
 def listing_context(pk):
     """Everything the analyst needs about ONE listing, as grounded text.
 
@@ -1583,7 +1715,7 @@ def map_barri(metric="ppm2", transaction="sale"):
             continue
         v = _agg(g, how, col)
         if v is not None:
-            out[int(code)] = dict(value=round(v, 1), n=int(len(g)),
+            out[int(code)] = dict(value=round(v, 2), n=int(len(g)),
                                   name=(g.nom_barri.dropna().iloc[0] if g.nom_barri.notna().any() else ""))
     return out
 
@@ -1612,7 +1744,7 @@ def map_postcode(metric="ppm2", transaction="sale"):
             v = _agg(g, how, col)
         if v is None:
             continue
-        out.append(dict(postcode=pc, value=round(v, 1), n=int(len(g)),
+        out.append(dict(postcode=pc, value=round(v, 2), n=int(len(g)),
                         located=int(len(located)),
                         lat=round(float(located.lat.median()), 6),
                         lon=round(float(located.lon.median()), 6)))

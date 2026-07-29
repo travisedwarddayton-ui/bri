@@ -437,6 +437,38 @@ svg .barlabel{fill:var(--ink);font-size:13px;font-weight:600;font-variant-numeri
 .conf-verdict.high{background:#e7f7f0;color:#0b7a52}
 .conf-verdict.medium{background:#fff6e6;color:#9a6a00}
 .conf-verdict.low{background:#fdeaea;color:#b02525}
+/* ---------- the decision panel ----------
+   Leads the property page because the page exists to produce a decision, not a portrait.
+   Same three status steps as the tiles, so a verdict means the same thing everywhere. */
+.decide{border:1px solid var(--st-br);background:var(--st-bg);border-radius:16px;
+  padding:16px 18px;margin-bottom:20px}
+.dhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;color:var(--st-fg)}
+.dhead .ddot{width:10px;height:10px;border-radius:50%;background:currentColor;align-self:center}
+.dverdict{font-size:19px;font-weight:700;letter-spacing:-.3px}
+.dwhy{font-size:13.5px;opacity:.92;flex:1 1 320px;line-height:1.45}
+.dnums{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin-top:14px}
+.dnum{background:rgba(255,255,255,.72);border:1px solid rgba(11,27,58,.06);border-radius:12px;
+  padding:11px 13px;display:flex;flex-direction:column;gap:2px}
+.dnum .dl{font-size:12px;color:var(--muted)}
+.dnum b{font-size:21px;font-weight:700;letter-spacing:-.5px;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.dnum b.neg{color:var(--down)} .dnum b.pos{color:var(--ok)}
+.dnum .ds{font-size:11px;color:var(--muted);line-height:1.4}
+.dnote{margin-top:12px;font-size:12px;line-height:1.55;opacity:.85}
+
+/* two hypotheses, side by side, the leaning one raised */
+.hyp{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:4px}
+.hcol{border:1px solid var(--line);border-radius:12px;padding:13px 15px;background:#fbfcfe}
+.hcol.lean{border-color:#c9d3e6;background:#fff;box-shadow:0 4px 16px rgba(11,27,58,.06)}
+.hcol .hh b{display:block;font-size:14px}
+.hcol .hh span{display:block;font-size:12px;color:var(--muted);margin:2px 0 8px;line-height:1.45}
+.hcol ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.hcol li{font-size:13px;line-height:1.5}
+.hcol .hnone{font-size:12.5px;color:var(--muted);font-style:italic}
+.dili{margin:2px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:9px}
+.dili li{font-size:13.5px;line-height:1.55}
+@media(max-width:760px){.hyp{grid-template-columns:1fr}}
+
 /* ---------- per-listing analyst ----------
    Restored: a scripted deletion of the reasoning-panel rules cut from its header to the
    next one and swallowed this block with it, leaving the ask box as a bare browser input.
