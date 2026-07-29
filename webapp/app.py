@@ -442,7 +442,11 @@ def property_detail(pid):
                      emph={f"{k} ({n})" for k, _v, n, m in c["by_size"] if m}) \
         if c and c["by_size"] else None
     dist = histchart(c["dist"]["values"], 0, 0, c["dist"]["subject"], W=760, H=200) if c else None
+    ph = data.barri_price_history(postcode=p.get("postcode")) if p else None
+    ph_line = linechart({"Asking €/m²": (S2, ph["values"])}, ph["years"], W=760, H=200,
+                        unit="€") if ph and len(ph["values"]) > 1 else None
     return render_template("property.html", p=p, c=c, active="sourcing", bench=bench,
+                           ph=ph, ph_line=ph_line,
                            types=types, sizes=sizes, dist=dist, seq=SEQ, s1=S1, s2=S2,
                            good=GOOD, bad=BAD, comp=data.competition_set(pid),
                            dec=data.investment_decision(pid), notes=data.chart_notes(pid),
@@ -494,7 +498,13 @@ def valuation():
     ten_dom = comparebars([("With tenants", ten["dom"], ten["n"]),
                            ("Vacant", vac["dom"], vac["n"])], unit="", suffix=" days") \
         if ten and vac and ten["dom"] and vac["dom"] else None
+    # Asking history for the barris this postcode actually spans, weighted by point
+    # share. Read live, so a re-run of the price-series ETL widens this panel on its own.
+    ph = data.barri_price_history(postcode=v["postcode"])
+    ph_line = linechart({"Asking €/m²": (S2, ph["values"])}, ph["years"], W=760, H=230,
+                        unit="€") if ph and len(ph["values"]) > 1 else None
     return render_template("valuation.html", here=here, active="valuation", v=v, ch=ch,
+                           ph=ph, ph_line=ph_line,
                            postcodes=data.acm_postcodes(), dist=dist, types=types,
                            an=data.acm_notes(pc),
                            streets=streets, evo=evo, ten_ppm2=ten_ppm2, ten_dom=ten_dom,

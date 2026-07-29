@@ -196,6 +196,38 @@
 </div>
 {% endif %}
 
+{% if ph_line %}
+<div class="chartcard line-card">
+  <div class="charthead">
+    <div class="ct">Asking €/m² history at {{v.postcode}}
+      <span class="ctsub">— what this postcode was asking, {{ph.years[0]}} to {{ph.years[-1]}}</span></div>
+    <div class="legend"><span class="lg"><i style="background:#eb6834"></i>{{ph.n_barris}} barri{{ 's' if ph.n_barris != 1 }} weighted by share</span></div>
+  </div>
+  <svg class="line" viewBox="0 0 {{ph_line.W}} {{ph_line.H}}" preserveAspectRatio="xMidYMid meet"
+       data-hits='{{ ph_line.hits|tojson }}' data-top="{{ph_line.plot_top}}" data-bot="{{ph_line.plot_bot}}">
+    {% for t in ph_line.yticks %}
+      <line class="grid" x1="58" x2="{{ph_line.W-70}}" y1="{{t.y}}" y2="{{t.y}}"/>
+      <text class="axis" x="52" y="{{t.y+4}}" text-anchor="end">{{t.label}}</text>
+    {% endfor %}
+    {% for t in ph_line.xticks %}<text class="axis" x="{{t.x}}" y="{{ph_line.H-8}}" text-anchor="middle">{{t.label}}</text>{% endfor %}
+    <line class="cross" x1="0" x2="0" y1="0" y2="0"/>
+    {% for p in ph_line.plines %}
+      <polyline points="{{p.pts}}" fill="none" stroke="{{p.color}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="{{p.end_x}}" cy="{{p.end_y}}" r="4" fill="{{p.color}}"/>
+    {% endfor %}
+  </svg>
+  <div class="tip"></div>
+  <div class="note sm">A postcode is not a barri, so this is the published per-barri series for the
+    {{ph.n_barris}} barri{{ 's' if ph.n_barris != 1 }} this postcode spans, combined by point share
+    rather than allocated to whichever one dominates.
+    {% if ph.covered|min < 100 %}Share of the postcode with a figure that year ranges
+    {{ph.covered|min}}% to {{ph.covered|max}}%, so the thinner years rest on less of the area.{% endif %}
+    <b>It ends in {{ph.years[-1]}}.</b> The comparables below are from the current crawl, eleven years
+    later, and the two are not joined: nothing measured the years between them, so a line across that
+    gap would be invented. Read this as where the postcode came from, never as a trend into today.</div>
+</div>
+{% endif %}
+
 <!-- the comps themselves, and how the number was reached -->
 <div class="twocol">
   <div class="chartcard">

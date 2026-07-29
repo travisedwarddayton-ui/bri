@@ -254,6 +254,35 @@
 </div>
 {% endif %}
 
+{% if ph_line %}
+<div class="chartcard line-card">
+  <div class="charthead">
+    <div class="ct">What {{p.postcode}} was asking
+      <span class="ctsub">— {{ph.years[0]}} to {{ph.years[-1]}}, the published per-barri series</span></div>
+    <div class="legend"><span class="lg"><i style="background:#eb6834"></i>€/m² asking</span></div>
+  </div>
+  <svg class="line" viewBox="0 0 {{ph_line.W}} {{ph_line.H}}" preserveAspectRatio="xMidYMid meet"
+       data-hits='{{ ph_line.hits|tojson }}' data-top="{{ph_line.plot_top}}" data-bot="{{ph_line.plot_bot}}">
+    {% for t in ph_line.yticks %}
+      <line class="grid" x1="58" x2="{{ph_line.W-70}}" y1="{{t.y}}" y2="{{t.y}}"/>
+      <text class="axis" x="52" y="{{t.y+4}}" text-anchor="end">{{t.label}}</text>
+    {% endfor %}
+    {% for t in ph_line.xticks %}<text class="axis" x="{{t.x}}" y="{{ph_line.H-8}}" text-anchor="middle">{{t.label}}</text>{% endfor %}
+    <line class="cross" x1="0" x2="0" y1="0" y2="0"/>
+    {% for pl in ph_line.plines %}
+      <polyline points="{{pl.pts}}" fill="none" stroke="{{pl.color}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="{{pl.end_x}}" cy="{{pl.end_y}}" r="4" fill="{{pl.color}}"/>
+    {% endfor %}
+  </svg>
+  <div class="tip"></div>
+  <div class="note sm">The neighbourhood this asset sits in, not the asset. Published per barri and
+    combined across the {{ph.n_barris}} barri{{ 's' if ph.n_barris != 1 }} in {{p.postcode}} by point share.
+    <b>It stops at {{ph.years[-1]}}</b>, so it does not connect to this property's own asking price above:
+    there is no measurement between, and treating the two as one series would manufacture a change
+    nobody observed.</div>
+</div>
+{% endif %}
+
 {% if c %}
 <!-- per-listing analyst: same streaming reasoning as the main chat, context narrowed to this asset -->
 <div class="chartcard listingchat">

@@ -308,6 +308,55 @@ def market_kpis():
         dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="12m vs prior 12m", tone="good" if delta >= 0 else "bad"),
     ]
 
+def barri_price_history(codi_barri=None, postcode=None):
+    """Asking EUR/m2 per year for ONE barri, or for a postcode across the barris it spans.
+
+    Read live through _t, so a re-run of etl/bcn_price_series.py that adds years or
+    barris shows up on the page within the table cache TTL. Nothing here is baked.
+
+    The postcode form exists because a postcode is not a barri: 145 of 291 span more than
+    one, which is why re_postcode_barri carries weights. Years are combined by point
+    share, and `covered` reports how much of the postcode actually had a figure that year,
+    because a "postcode series" resting on 30% of its area is a different claim from one
+    resting on all of it.
+    """
+    try:
+        s = _t("re_fact_price_series", ("metric", "codi_barri", "year", "value"))
+    except Exception:
+        return None
+    s = s[(s.metric == "asking_eur_m2") & (s.codi_barri != 0)]
+    if s.empty:
+        return None
+
+    if postcode:
+        xw = _postcode_barris(postcode)
+        if xw.empty:
+            return None
+        weights = {int(r.codi_barri): float(r.share_of_postcode) for _, r in xw.iterrows()}
+        s = s[s.codi_barri.isin(weights)]
+        if s.empty:
+            return None
+        rows, covered = [], []
+        for year, grp in s.groupby("year"):
+            w = grp.codi_barri.map(weights)
+            rows.append((int(year), float((grp.value * w).sum() / w.sum())))
+            covered.append(round(w.sum() / sum(weights.values()) * 100))
+        rows.sort()
+        label = ", ".join(x["barri"] for x in [
+            {"barri": r.nom_barri} for _, r in xw.iterrows()][:3])
+        return dict(years=[str(y) for y, _ in rows], values=[v for _, v in rows],
+                    covered=covered, scope=f"postcode {postcode}", barris=label,
+                    n_barris=len(weights))
+
+    if codi_barri is None:
+        return None
+    s = s[s.codi_barri == int(codi_barri)].sort_values("year")
+    if s.empty:
+        return None
+    return dict(years=[str(int(y)) for y in s.year], values=[float(v) for v in s.value],
+                covered=[100] * len(s), scope="barri", barris="", n_barris=1)
+
+
 def _history_line():
     """The historical series as one grounded line for the analyst.
 
