@@ -169,8 +169,8 @@
     <div class="kpi"><span class="kl">Price rank</span><b class="kvv">{{comp.rank}}<span style="font-size:15px">/{{comp.n_rivals+1}}</span></b>
       <span class="src">dearer than {{comp.pct}}% of them</span></div>
     <div class="kpi"><span class="kl">Against rival median</span>
-      <b class="kvv" style="color:{{ bad if comp.vs_rivals > 0 else good }}">{{ '%+.1f'|format(comp.vs_rivals) }}%</b>
-      <span class="src">€{{ '{:,}'.format(comp.rival_median) }}/m² median</span></div>
+      <b class="kvv" style="color:{{ good if comp.vs_dir == 'below' else bad }};font-size:20px">{{comp.vs_abs}}% {{comp.vs_dir}}</b>
+      <span class="src">rivals ask €{{ '{:,}'.format(comp.rival_median) }}/m²</span></div>
     <div class="kpi"><span class="kl">Rivals that cut</span><b class="kvv">{{comp.rival_cut_share}}%</b>
       <span class="src">{{ comp.rival_dom ~ 'd median on market' if comp.rival_dom else 'on market' }}</span></div>
     {% if comp.months %}<div class="kpi"><span class="kl">Barri inventory</span><b class="kvv">{{comp.months}}<span style="font-size:15px"> mo</span></b>

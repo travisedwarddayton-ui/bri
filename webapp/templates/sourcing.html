@@ -54,8 +54,8 @@
       </div>
       {% if p.inv %}
       <div class="ivrow">
-        <span class="iv pill b-{{p.inv.b_disc}}" title="Its €/m² against {{p.inv.peer_n}} true peers (same barri, type, size band)">
-          <b>{{ '%+.0f'|format(p.inv.disc_pct) }}%</b> vs peers</span>
+        <span class="iv pill b-{{p.inv.b_disc}}" title="Its €/m² against the median of {{p.inv.peer_n}} true peers: same barri, same building type, same size band">
+          <b>{{p.inv.disc_abs}}% {{p.inv.disc_dir}}</b> peers</span>
         <span class="iv muted">peer €{{ '{:,}'.format(p.inv.peer_med) }}/m²</span>
       </div>
       <div class="ivrow sub">
@@ -77,9 +77,11 @@
 {% if sort == 'opportunity' %}
 <div class="ivkey">
   <span class="ivkt">Reading the tiles</span>
-  <span class="ivk"><i class="b-good"></i>score ≥70 · ≥10% under peers · exit under 4mo · at or under the barri's normal days</span>
-  <span class="ivk"><i class="b-mid"></i>score 55–69 · within 5% of peers · 4–8mo exit · 1–2× normal days</span>
-  <span class="ivk"><i class="b-bad"></i>score &lt;55 · above peers · exit over 8mo · past 2× normal days</span>
+  <span class="ivk"><i class="b-good"></i><b>Cheaper than its peers is good.</b> ≥10% <b>below</b> peers · exit under 4mo · at or under the barri's normal days · score in the top quarter</span>
+  <span class="ivk"><i class="b-mid"></i>within 5% of peers · 4–8mo exit · 1–2× normal days · middle half of scores</span>
+  <span class="ivk"><i class="b-bad"></i><b>above</b> peers (you would be paying a premium) · exit over 8mo · past 2× normal days · bottom quarter</span>
+  <span class="ivk" style="margin-top:2px">Peers are the same barri, same building type and same size band, minimum eight of them, so
+    "below peers" means cheaper than genuinely comparable stock rather than cheaper than the city.</span>
 </div>
 <div class="note" style="margin-top:14px"><b>Days on market is banded as distance from normal, not as good or bad.</b>
   Stock sitting at three times its barri's median is leverage for a buyer and a warning that the

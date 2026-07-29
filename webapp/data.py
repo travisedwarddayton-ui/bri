@@ -989,7 +989,11 @@ def investment_scores():
     if not len(ok):
         return {}
 
-    # value: how far below its true peers, clipped so one broken price cannot dominate
+    # Value: how far BELOW its true peers, so a positive number is always the good direction.
+    # It is never rendered as a bare signed percentage. "+40% vs peers" reads to most people
+    # as 40% MORE expensive, which is the opposite of what it meant, and the tile said it in
+    # green. Every surface now says "below peers" or "above peers" in words and picks the
+    # word from the sign, so there is nothing left to misread.
     ok["disc_pct"] = (1 - ok.price_per_m2 / ok.peer_med) * 100
     disc = ok.disc_pct.clip(-40, 40)
     s_disc = (disc + 40) / 80
@@ -1021,6 +1025,8 @@ def investment_scores():
         months = float(r.months) if pd.notna(r.months) else None
         out[r.property_key] = dict(
             score=float(r.score), disc_pct=round(float(r.disc_pct), 1),
+            disc_abs=abs(round(float(r.disc_pct))),
+            disc_dir=("below" if r.disc_pct >= 0 else "above"),
             peer_med=int(r.peer_med), peer_n=int(r.peer_n),
             months=months,
             intent_ratio=float(r.intent_ratio) if pd.notna(r.intent_ratio) else None,
@@ -1075,7 +1081,11 @@ def competition_set(pk, size_tol=0.25):
         months=absorb["months"] if absorb else None,
         ppm2=int(r.price_per_m2),
         rival_median=int(rivals.price_per_m2.median()),
-        vs_rivals=round((r.price_per_m2 / rivals.price_per_m2.median() - 1) * 100, 1),
+        # same convention as the grid: positive means BELOW the comparison, i.e. cheaper.
+        # These two screens used opposite signs for the same idea until this was unified.
+        vs_rivals=round((1 - r.price_per_m2 / rivals.price_per_m2.median()) * 100, 1),
+        vs_abs=abs(round((1 - r.price_per_m2 / rivals.price_per_m2.median()) * 100)),
+        vs_dir=("below" if r.price_per_m2 <= rivals.price_per_m2.median() else "above"),
         cheaper=cheaper, rank=cheaper + 1, pct=round(cheaper / n * 100),
         rival_cut_share=round((rivals.price_cut_count.fillna(0) > 0).mean() * 100),
         dom=int(r.days_on_market) if pd.notna(r.days_on_market) else None,
@@ -1175,8 +1185,8 @@ def listing_context(pk):
                 f"\nCOMPETITION (the shortlist a buyer actually sees: same barri, same type, "
                 f"floor area within 25%): {comp['n_rivals']} rivals in {comp['barri']}, "
                 f"{comp['type']}, {comp['size_lo']}-{comp['size_hi']} m2. This ask is EUR "
-                f"{comp['ppm2']:,}/m2 against a rival median of EUR {comp['rival_median']:,}/m2 "
-                f"({comp['vs_rivals']:+.1f}%), which ranks it {comp['rank']} of "
+                f"{comp['ppm2']:,}/m2 against a rival median of EUR {comp['rival_median']:,}/m2, "
+                f"which is {comp['vs_abs']}% {comp['vs_dir']} them, ranking it {comp['rank']} of "
                 f"{comp['n_rivals']+1}, dearer than {comp['pct']}% of the shortlist. "
                 + (f"It has been listed {comp['dom']} days against a rival median of "
                    f"{comp['rival_dom']} days. " if comp["dom"] and comp["rival_dom"] else "")
