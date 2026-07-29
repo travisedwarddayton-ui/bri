@@ -94,14 +94,31 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
   max-width:100%;overflow:hidden}
 .pcchip b{font-weight:600;color:inherit;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis;min-width:0}
-.pcchip .pc{font-variant-numeric:tabular-nums;opacity:.62;font-size:.92em;flex:0 0 auto}
-.pcchip .ct{opacity:.5;font-size:.86em;flex:0 0 auto}
+.pcchip .meta{display:inline-flex;align-items:baseline;gap:7px;flex:0 0 auto}
+.pcchip .pc{font-variant-numeric:tabular-nums;opacity:.62;font-size:.92em}
+.pcchip .ct{opacity:.5;font-size:.86em}
 .pcchip .ct::before{content:"·";margin-right:5px;opacity:.7}
-.pcchip .plus{flex:0 0 auto;font-size:.74em;font-weight:600;opacity:.75;
+.pcchip .plus{font-size:.74em;font-weight:600;opacity:.75;
   border:1px solid currentColor;border-radius:6px;padding:0 4px;line-height:1.5}
+
 @media(max-width:760px){
-  .pcchip{max-width:100%}
-  .pcchip b{max-width:46vw}
+  /* Wrapped flex chips size to their own text, so eight labels of eight
+     different lengths leave a ragged edge and a lot of dead space. On a phone
+     this becomes a two column grid: every chip takes the same width whatever
+     it says, and the rows line up.
+
+     Scoped to .chips-pc on purpose. The sourcing filters and the map tools use
+     .chips too, and those SHOULD size to their content because they are short
+     words in a single row. */
+  .chips.chips-pc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:8px;align-items:stretch}
+  .chips.chips-pc .pcchip{width:100%;flex-direction:column;align-items:flex-start;
+    gap:3px;padding:9px 13px;border-radius:15px;justify-content:center}
+  /* stacking gives the barri the whole cell instead of sharing the line with
+     the code, which is what makes the long Catalan names readable at all */
+  .chips.chips-pc .pcchip b{max-width:100%;font-size:.97em}
+  .chips.chips-pc .pcchip .meta{gap:6px}
+  .chips.chips-pc .pcchip .ct::before{margin-right:4px}
 }
 
 /* ---------- save control ---------- */

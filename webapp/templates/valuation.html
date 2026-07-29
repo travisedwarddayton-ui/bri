@@ -8,10 +8,10 @@
       · {{ '{:,}'.format(v.n_comps) }} comparables</div></div>
 </div>
 
-<div class="chips" style="margin-bottom:10px">
+<div class="chips chips-pc" style="margin-bottom:10px">
   {% for pc in postcodes %}
   <a class="chip pcchip {{ 'on' if pc.postcode==v.postcode }}" href="/valuation?pc={{pc.postcode}}"
-     title="{{pc.title}}">{% if pc.barri_short %}<b>{{pc.barri_short}}</b>{% endif %}<span class="pc">{{pc.postcode}}</span><span class="ct">{{pc.n}}</span>{% if pc.others %}<span class="plus" title="this postcode also covers {{pc.others}} other barri{{'s' if pc.others > 1}}">+{{pc.others}}</span>{% endif %}</a>
+     title="{{pc.title}}">{% if pc.barri_short %}<b>{{pc.barri_short}}</b>{% endif %}<span class="meta"><span class="pc">{{pc.postcode}}</span><span class="ct">{{pc.n}}</span>{% if pc.others %}<span class="plus" title="this postcode also covers {{pc.others}} other barri{{'s' if pc.others > 1}}">+{{pc.others}}</span>{% endif %}</span></a>
   {% endfor %}
 </div>
 {% if v.span %}<div class="count" style="margin-bottom:18px">Bridges to
