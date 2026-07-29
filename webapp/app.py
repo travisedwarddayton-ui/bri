@@ -596,6 +596,10 @@ TOOLS = {
                   "or demand by area (bar)",
  "valuation": "ACM valuation for a postcode; needs postcode like 08002",
  "overview": "headline market KPIs (no chart)",
+ "price_history": "how asking prices and rents have MOVED over the years: citywide asking "
+                  "EUR/m2 per year 2009-2015 and registered contract rent 2007-2025. Use "
+                  "for 'evolution', 'since 2009', 'over the last decade', 'how have prices "
+                  "changed', 'is rent rising' (line)",
  "none": "no data tool needed; answer from the market context",
 }
 
@@ -610,6 +614,7 @@ TOOL_LABEL = {
  "demand_intent": "forming supply and sale intent by postcode",
  "valuation": "a postcode valuation",
  "overview": "the headline market figures",
+ "price_history": "how prices and rents have moved over the years",
  "none": "nothing — answering from the standing market picture",
 }
 
@@ -685,6 +690,13 @@ def _run_tool(tool, postcode, question):
                   "This is NOT the energy certificate, which is required to advertise rather than "
                   "to complete and leads listings instead of deeds.")
         return (txt, _line_svg(line, "Residential transactions per year"))
+    if tool == "price_history":
+        e = data.price_evolution()
+        if not e:
+            return ("No historical series is loaded, so any figure for a past year is "
+                    "unavailable. Say so rather than estimating.", "")
+        line = linechart({"Asking €/m²": (S1, e["values"])}, e["years"], unit="€")
+        return (data._history_line(), _line_svg(line, "Asking €/m² per year"))
     if tool == "prospecting":
         a = data.absorption_city()
         leads = data.listing_leads()
@@ -850,6 +862,12 @@ def chat_stream():
         # and without this the model had the price but no idea what supply was forming.
         if data_text:
             ctx += "\n\n" + data._intent_line()
+            # Rides along with EVERY answer, for the same reason the forward signal does.
+            # chat_context is only consulted when NO tool fires, so putting the history
+            # there alone meant it reached none of the tool-routed questions, which is
+            # most of them. "How have prices evolved" routes to the transaction tool and
+            # would have been answered with volumes while the price series sat unread.
+            ctx += "\n\n" + data._history_line()
         wire = [{"role": "system", "content": AGENT_SYSTEM + ctx}] + \
                [{"role": m["role"], "content": m["content"]} for m in conv["messages"][-6:]]
         yield sse("step", dict(k="llm", t="Grounding the answer",

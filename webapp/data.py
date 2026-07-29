@@ -308,6 +308,33 @@ def market_kpis():
         dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="12m vs prior 12m", tone="good" if delta >= 0 else "bad"),
     ]
 
+def _history_line():
+    """The historical series as one grounded line for the analyst.
+
+    Every figure is stated WITH its window and its grain, because the two mistakes
+    available here are quoting a 2015 number as if it were current and quoting the
+    citywide rent as if it belonged to a barri. The gap between the published series
+    and the live crawl is named explicitly so the model cannot bridge it.
+    """
+    e = price_evolution()
+    if not e:
+        return ("HISTORY: none loaded. Any figure for a past year is unavailable, "
+                "say so rather than estimating.")
+    ask = ", ".join(f"{y} EUR{v:,.0f}/m2 (n={n} barris)"
+                    for y, v, n in zip(e["years"], e["values"], e["n"]))
+    rent = ", ".join(f"{y} EUR{v:,.0f}"
+                     for y, v in zip(e["rent_years"], e["rent_values"]))
+    return (
+        f"HISTORY, citywide asking EUR/m2 by year (published per barri; n is how many "
+        f"barris reported, so a low n is a thin year): {ask}. "
+        f"HISTORY, registered CONTRACT rent EUR/month, CITYWIDE ONLY, never quote it for "
+        f"a barri or a property: {rent}. "
+        f"There is NO barri-level asking figure between {e['gap_from']} and "
+        f"{e['gap_to']}; the live crawl starts {e['gap_to']}-07. Do not draw a line or a "
+        f"percentage across that gap, and do not compare a {e['gap_from']} figure with a "
+        f"current one as though they were the same measurement.")
+
+
 def price_evolution():
     """The evolution of asking price, which this model could not answer until now.
 
@@ -797,6 +824,11 @@ def chat_context(user_msg=""):
         f"below are NOT the citywide figure; do not quote one as the other.",
         "Median asking EUR/m2 by district: " + ", ".join(f"{d} {v}" for d, v in ask),
         "Demand momentum (12m vs prior 12m) by district: " + ", ".join(f"{d} {v}%" for d, v in mom),
+        # The history rule in AGENT_SYSTEM was loosened to say these windows exist. That
+        # loosening is only safe if the numbers are actually here: permission to answer
+        # about the past, with nothing behind it, is the exact setup for an invented
+        # figure. So the series ships in the context, or the rule should not have changed.
+        _history_line(),
         _intent_line(),
         "Geography: 1 city > 10 districts > 73 barris > 1068 sections; postcode is a weighted BRIDGE, not a level.",
         "ACM valuation is composed live at POSTCODE grain: median asking comps vs cadastral (bridged to "
