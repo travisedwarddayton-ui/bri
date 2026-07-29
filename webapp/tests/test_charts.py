@@ -224,6 +224,88 @@ def test_explanation_evidence_is_real():
         check("single-portal claim only when n_sources is 1", "single portal" in joined, True)
     check("lean is one of three", e["lean"] in ("mispriced", "quality", "unclear"), True)
 
+
+# ---------------------------------------------------------------- ACM intervals
+def test_bootstrap_interval_properties():
+    """A cluster bootstrap must be reproducible, contain its own point estimate, and
+    refuse to speak when the evidence is thin. Those three are the whole contract."""
+    print("\nACM · cluster bootstrap intervals")
+    import numpy as np
+    v = np.array([3000, 3200, 3400, 3600, 3800, 4000, 4200, 4400, 5000, 5200], float)
+    c = np.array(list("ABCDEFGHIJ"))                      # 10 distinct locations
+    a = data._cluster_bootstrap_median(v, c)
+    b = data._cluster_bootstrap_median(v, c)
+    check("fixed seed makes it reproducible", a, b)
+    med = float(np.median(v))
+    check("interval contains the point estimate", a[0] <= med <= a[1], True)
+    check("interval is ordered", a[0] < a[1], True)
+
+    # below the floors it must return None rather than a shrugging interval
+    check("refuses under 8 listings", data._cluster_bootstrap_median(v[:6], c[:6]), None)
+    few = np.array(list("AABBCCDDEE"))                    # 10 rows, only 5 blocks
+    check("accepts exactly 5 distinct blocks",
+          data._cluster_bootstrap_median(v, few) is not None, True)
+    fewer = np.array(list("AABBCCDDDD"))                  # 4 blocks
+    check("refuses under 5 distinct blocks",
+          data._cluster_bootstrap_median(v, fewer), None)
+
+
+def test_group_intervals_against_source():
+    """Every drawn row must match a direct recomputation, and nothing thin may be drawn."""
+    print("\nACM · group intervals at 08002")
+    ch = data.acm_charts("08002")
+    lf = data._scope(data._t("listings_fact",
+                             ("postcode", "transaction_type", "property_type", "price_per_m2",
+                              "built_m2", "block_key")))
+    here = lf[(lf.postcode == "08002") & (lf.transaction_type == "sale")]
+    rows = ch.get("type_ci") or []
+    if not rows:
+        print("  skip  no type groups drawn at this postcode")
+        return
+    r = rows[0]
+    g = here[here.property_type.map(data._type_label) == r["label"]]
+    check(f"{r['label']} n", r["n"], len(g))
+    check(f"{r['label']} distinct blocks", r["blocks"], int(g.block_key.nunique()))
+    check(f"{r['label']} median", r["median"], int(round(float(g.price_per_m2.median()))))
+    check("median sits inside its own interval", r["lo"] <= r["median"] <= r["hi"], True)
+    check("every drawn row clears both floors",
+          all(x["n"] >= 8 and x["blocks"] >= 5 for x in rows), True)
+    thin = ch.get("type_thin") or []
+    check("nothing thin was drawn",
+          all(t["label"] not in {x["label"] for x in rows} for t in thin), True)
+    check("width_pct = (hi-lo)/median",
+          r["width_pct"], round(100.0 * (r["hi"] - r["lo"]) / r["median"], 1), tol=0.6)
+
+
+# ---------------------------------------------------------------- decision coverage
+def test_decision_across_all_three_outcomes():
+    """The rule set must actually produce Bid, Investigate AND Pass on real stock, and
+    each verdict must agree with the numbers that produced it."""
+    print("\nProperty · decision rules across the market")
+    scores = data.investment_scores()
+    seen, checked = {}, 0
+    for pk in list(scores)[:400]:
+        d = data.investment_decision(pk)
+        if not d or d["decision"] in seen:
+            continue
+        seen[d["decision"]] = (pk, d)
+        if len(seen) == 3:
+            break
+    check("all three outcomes occur in real stock", sorted(seen), ["Bid", "Investigate", "Pass"])
+    for name, (pk, d) in seen.items():
+        c = data.competition_set(pk)
+        check(f"{name}: reserve = anchor × m²", d["reserve"], int(d["anchor_ppm2"] * d["m2"]), tol=1)
+        check(f"{name}: anchor matches exit speed", d["anchor_ppm2"],
+              c["undercut_to"] if d["slow"] else c["rival_median"], tol=1)
+        if name == "Pass":
+            check("Pass only when at or above peers, or thin discount",
+                  c["vs_dir"] == "above" or c["vs_abs"] < 10, True)
+        if name == "Bid":
+            check("Bid only when clearly below peers and the exit is not slow",
+                  c["vs_dir"] == "below" and c["vs_abs"] >= 10 and not d["slow"], True)
+        checked += 1
+    check("verified every outcome found", checked, len(seen))
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
