@@ -703,6 +703,30 @@ def test_concession_corroborates_the_verdict():
     check("good listings are far likelier to be reachable", g > b * 3, True)
     check("almost every good listing is reachable", g > 80, True)
 
+
+def test_the_router_can_reach_seller_behaviour():
+    """The concession data is useless to the market analyst if the router cannot find it.
+
+    The main chat agent answered "not sourced" to every negotiation question while the
+    numbers sat in the model, because a tool nothing routes to is a tool that does not
+    exist. These are the phrasings an investor actually uses.
+    """
+    print("\nAgent · negotiation questions reach the concession tool")
+    import app as _app
+    check("the tool is in the router's vocabulary", "seller_behaviour" in _app.TOOLS, True)
+    check("...and has a human label", "seller_behaviour" in _app.TOOL_LABEL, True)
+    txt, chart = _app._run_tool("seller_behaviour", None, "")
+    for want in ("FLOOR", "one to three months", "5.7", "10.1", "never an achieved sale"):
+        check(f"context carries {want!r}", want in txt, True)
+    check("the thin band is named as a gap, not a rate",
+          "NOT because those sellers" in txt, True)
+    check("a chart comes with it", chart.startswith("<div class=\"chartcard\""), True)
+    # the numbers spoken must be the numbers drawn
+    curve = data.cut_curve()
+    for b in curve:
+        if b["usable"]:
+            check(f"{b['label']} median appears verbatim", f"{b['med_cut']}%" in txt, True)
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

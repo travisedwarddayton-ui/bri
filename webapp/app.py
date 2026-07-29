@@ -630,6 +630,11 @@ TOOLS = {
                   "of the two they are for. Use for anything about where the market is HEADING, "
                   "future supply, sell intent, rent intent, which zips are heating up or cooling, "
                   "or demand by area (bar)",
+ "seller_behaviour": "WHAT SELLERS ACTUALLY CONCEDED: how often an asking price is cut and by "
+                     "how much, by how long the listing has been on the market. Use for "
+                     "'how much will they come down', 'what discount can I negotiate', 'do "
+                     "sellers cut', 'how much off asking', 'is there room to negotiate', "
+                     "'what happens if it has sat for months' (bar)",
  "valuation": "ACM valuation for a postcode; needs postcode like 08002",
  "overview": "headline market KPIs (no chart)",
  "price_history": "how asking prices and rents have MOVED over the years: citywide asking "
@@ -648,6 +653,7 @@ TOOL_LABEL = {
  "stock_by_type": "the market by building type",
  "prospecting": "where to win listings, and how hard stock is to sell",
  "demand_intent": "forming supply and sale intent by postcode",
+ "seller_behaviour": "what sellers actually conceded off their asking price",
  "valuation": "a postcode valuation",
  "overview": "the headline market figures",
  "price_history": "how prices and rents have moved over the years",
@@ -726,6 +732,48 @@ def _run_tool(tool, postcode, question):
                   "This is NOT the energy certificate, which is required to advertise rather than "
                   "to complete and leads listings instead of deeds.")
         return (txt, _line_svg(line, "Residential transactions per year"))
+    if tool == "seller_behaviour":
+        curve = data.cut_curve()
+        if not curve:
+            return ("No archive of resolved listings is loaded, so what sellers conceded is "
+                    "unavailable. Say so rather than estimating.", "")
+        usable = [b for b in curve if b["usable"]]
+        pooled = (sum(b["n_cuts"] for b in curve) / sum(b["n"] for b in curve) * 100)
+        long = [b for b in curve if b["lo"] >= 30]
+        txt = ("WHAT SELLERS ACTUALLY CONCEDED — the only figures in this model taken from what a "
+               "seller DID rather than what they asked, from listings watched repeatedly between "
+               "2015 and 2024. Read by HOW LONG the listing was under observation: "
+               + "; ".join(f"{b['label']}: {b['n_cuts']} of {b['n']} cut ({b['p_cut']}%), median "
+                           f"cut {b['med_cut']}%" for b in usable)
+               + f". Stock watched under a week shows almost nothing ({curve[0]['n_cuts']} of "
+                 f"{curve[0]['n']}) because nobody cuts in three days, NOT because those sellers "
+                 f"hold firm — never quote that band as a rate. This is why a single pooled figure "
+                 f"is wrong: pooled across every window only {pooled:.1f}% of sellers ever cut, "
+                 f"while among stock watched a month or more it is "
+                 f"{sum(b['n_cuts'] for b in long) / sum(b['n'] for b in long) * 100:.1f}%. "
+                 f"The cut also DEEPENS the longer stock sits: "
+               + ", ".join(f"{b['med_cut']}% at {b['label']}" for b in long if b["usable"])
+               + ". EVERY RATE HERE IS A FLOOR: each listing was watched for part of its life and "
+                 "not all of it, so say 'at least' and never state it as the true rate. The dense "
+                 "years are 2019 to 2021, so it is a prior about how sellers behave and not a "
+                 "forecast of what any one seller will do. It carries no closing prices: a cut is "
+                 "a move in the ASK, never an achieved sale. Describe the source as listings "
+                 "TRACKED REPEATEDLY over past years, never as the live listing corpus: these are "
+                 "resolved listings from 2015-2024, not the stock currently on the market.")
+        ch = cutchart(curve, W=700, pl=170, pr=230)
+        g = ""
+        for r in ch["rows"]:
+            g += (f'<rect x="{r["x"]:.1f}" y="{r["y"]}" width="{r["w"]:.1f}" height="26" rx="5" '
+                  f'fill="{SEQ}" fill-opacity="{0.18 if r["thin"] else 0.85}">'
+                  f'<title>{r["label"]}: {r["val"]}</title></rect>'
+                  f'<text class="barcat" x="{ch["x0"]-12}" y="{r["cy"]}" text-anchor="end" '
+                  f'dominant-baseline="middle">{r["label"]}</text>'
+                  f'<text class="barlabel" x="{r["tx"]:.1f}" y="{r["cy"]}" '
+                  f'dominant-baseline="middle">{r["val"]}</text>')
+        return (txt, f'<div class="chartcard"><div class="charthead"><div class="ct">'
+                     f'What sellers conceded, by time under observation</div></div>'
+                     f'<svg viewBox="0 0 {ch["W"]} {ch["H"]}" preserveAspectRatio="xMidYMid meet">'
+                     f'{g}</svg></div>')
     if tool == "price_history":
         e = data.price_evolution()
         if not e:
