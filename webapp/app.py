@@ -218,6 +218,55 @@ def barchart(rows, W=760, rowh=40, pl=150, pr=64, signed=False, emph=None):
                         emph=(label in emph), dim=(bool(emph) and label not in emph)))
     return dict(W=W, H=len(rows)*rowh+8, rows=out, x0=pl, signed=False, has_emph=bool(emph))
 
+def dotchart(rows, W=760, rowh=38, pl=176, pr=92, pt=10, pb=26):
+    """Median with a 95% interval per group: a dot plot, not a bar chart.
+
+    A bar starts at zero and reads as a quantity you could add up. These are
+    medians of a ratio, so zero is meaningless and the length of the bar carries
+    no information the position of the dot does not. What the reader actually
+    needs is the uncertainty, so the interval IS the mark and the dot is just its
+    estimate. One measure, one hue, no legend.
+
+    Scaled to the interval extremes rather than to zero, because a €/m² axis
+    starting at zero would compress every difference on this page to nothing.
+    The axis label says so.
+    """
+    if not rows:
+        return None
+    lo = min(r["lo"] for r in rows)
+    hi = max(r["hi"] for r in rows)
+    pad = (hi - lo) * 0.08 or hi * 0.05
+    x0, x1 = lo - pad, hi + pad
+    span = (x1 - x0) or 1
+    avail = W - pl - pr
+    H = len(rows) * rowh + pt + pb
+
+    def sx(v):
+        return pl + (v - x0) / span * avail
+
+    # four solid hairline ticks; dashed grids read as thresholds, which these are not
+    ticks = []
+    for i in range(4):
+        v = x0 + span * i / 3
+        ticks.append(dict(x=round(sx(v), 1), label=f"€{int(round(v, -2)):,}"))
+
+    out = []
+    for i, r in enumerate(rows):
+        cy = pt + i * rowh + rowh / 2
+        out.append(dict(
+            label=r["label"], n=r["n"], blocks=r["blocks"],
+            cy=round(cy, 1), x_lo=round(sx(r["lo"]), 1), x_hi=round(sx(r["hi"]), 1),
+            cx=round(sx(r["median"]), 1),
+            val=f"€{r['median']:,}",
+            tip=(f"{r['label']}: median €{r['median']:,}/m², "
+                 f"95% interval €{r['lo']:,} to €{r['hi']:,} "
+                 f"({r['width_pct']}% of the median). "
+                 f"{r['n']} listings across {r['blocks']} locations."),
+            wide=r["width_pct"] >= 20))
+    return dict(W=W, H=H, rows=out, ticks=ticks, x0=pl, x1=pl + avail,
+                top=pt, bottom=H - pb)
+
+
 def histchart(values, lo_band, hi_band, mid, bins=18, W=760, H=230, pl=52, pr=18, pt=14, pb=30):
     """Distribution of asking €/m² with the IQR band the valuation actually used shaded.
     One hue: this is magnitude, not identity. The band is the emphasis, not a second series."""
@@ -420,8 +469,10 @@ def valuation():
     # one chart per clause of the brief: per m², per building type, per street,
     # with-tenants, and the evolution of demand over time
     dist = histchart(ch["dist"]["values"], ch["dist"]["p25"], ch["dist"]["p75"], ch["dist"]["median"])
-    types = barchart(ch["by_type"], W=430, pl=132, pr=58) if ch["by_type"] else None
-    streets = barchart(ch["by_street"], W=430, pl=168, pr=58) if ch["by_street"] else None
+    # dot-and-whisker replaces the bare bars: the interval is the point, and a
+    # five-listing group no longer draws at the same weight as a 275-listing one
+    types = dotchart(ch["type_ci"], W=430, rowh=36, pl=118, pr=74) if ch["type_ci"] else None
+    streets = dotchart(ch["street_ci"], W=430, rowh=36, pl=150, pr=74) if ch["street_ci"] else None
     evo = linechart({"Residential transactions": (S1, [float(x) for x in ch["evo_tx"]])},
                     ch["evo_years"], W=760, H=230, unit="") if len(ch["evo_tx"]) > 1 else None
     ten, vac = ch["tenancy"]["city_tenanted"], ch["tenancy"]["city_vacant"]

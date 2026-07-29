@@ -60,13 +60,26 @@
     <div class="charthead"><div class="ct">Median €/m² by building type <span class="ctsub">— per type</span></div></div>
     {% if types %}
     <svg viewBox="0 0 {{types.W}} {{types.H}}" preserveAspectRatio="xMidYMid meet">
+      {% for t in types.ticks %}
+      <line class="grid" x1="{{t.x}}" y1="{{types.top}}" x2="{{t.x}}" y2="{{types.bottom}}"/>
+      <text class="axis" x="{{t.x}}" y="{{types.H-8}}" text-anchor="middle">{{t.label}}</text>
+      {% endfor %}
       {% for r in types.rows %}
-      <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"><title>{{r.label}}: {{r.val}}/m²</title></rect>
-      <text class="barcat" x="{{types.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}}</text>
-      <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
+      <g class="dw{{ ' wide' if r.wide }}"><title>{{r.tip}}</title>
+        <line class="whisk" x1="{{r.x_lo}}" y1="{{r.cy}}" x2="{{r.x_hi}}" y2="{{r.cy}}"/>
+        <line class="cap" x1="{{r.x_lo}}" y1="{{r.cy-5}}" x2="{{r.x_lo}}" y2="{{r.cy+5}}"/>
+        <line class="cap" x1="{{r.x_hi}}" y1="{{r.cy-5}}" x2="{{r.x_hi}}" y2="{{r.cy+5}}"/>
+        <circle class="dot" cx="{{r.cx}}" cy="{{r.cy}}" r="4.5"/>
+      </g>
+      <text class="barcat" x="{{types.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}} <tspan class="nsm">{{r.n}}</tspan></text>
+      <text class="barlabel" x="{{types.x1+10}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
-    <div class="note sm">Residential plus small office only. Counts in brackets; types under 3 listings are held back.</div>
+    <div class="note sm">Dot is the median, bar is the 95% interval, so a wide bar means the
+      market has not told us much. Intervals resample <b>locations</b>, not listings, because two
+      portals carrying one flat are not two pieces of evidence. Asking prices, not sale prices.
+      {% if ch.type_thin %}Held back for too little evidence:
+        {% for t in ch.type_thin %}{{t.label}} ({{t.n}}){{ ", " if not loop.last }}{% endfor %}.{% endif %}</div>
     {% else %}<div class="note sm">Too few listings at {{v.postcode}} to break out by type.</div>{% endif %}
   </div>
 
@@ -75,14 +88,28 @@
     <div class="charthead"><div class="ct">Median €/m² by street <span class="ctsub">— per street</span></div></div>
     {% if streets %}
     <svg viewBox="0 0 {{streets.W}} {{streets.H}}" preserveAspectRatio="xMidYMid meet">
+      {% for t in streets.ticks %}
+      <line class="grid" x1="{{t.x}}" y1="{{streets.top}}" x2="{{t.x}}" y2="{{streets.bottom}}"/>
+      <text class="axis" x="{{t.x}}" y="{{streets.H-8}}" text-anchor="middle">{{t.label}}</text>
+      {% endfor %}
       {% for r in streets.rows %}
-      <rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="26" rx="5" fill="{{seq}}"><title>{{r.label}}: {{r.val}}/m²</title></rect>
-      <text class="barcat" x="{{streets.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}}</text>
-      <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
+      <g class="dw{{ ' wide' if r.wide }}"><title>{{r.tip}}</title>
+        <line class="whisk" x1="{{r.x_lo}}" y1="{{r.cy}}" x2="{{r.x_hi}}" y2="{{r.cy}}"/>
+        <line class="cap" x1="{{r.x_lo}}" y1="{{r.cy-5}}" x2="{{r.x_lo}}" y2="{{r.cy+5}}"/>
+        <line class="cap" x1="{{r.x_hi}}" y1="{{r.cy-5}}" x2="{{r.x_hi}}" y2="{{r.cy+5}}"/>
+        <circle class="dot" cx="{{r.cx}}" cy="{{r.cy}}" r="4.5"/>
+      </g>
+      <text class="barcat" x="{{streets.x0-12}}" y="{{r.cy}}" text-anchor="end" dominant-baseline="middle">{{r.label}} <tspan class="nsm">{{r.n}}</tspan></text>
+      <text class="barlabel" x="{{streets.x1+10}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
-    <div class="note sm">Streets with at least 2 listings, top {{streets.rows|length}} by €/m².</div>
-    {% else %}<div class="note sm">No street-level detail at {{v.postcode}} yet — portals publish the street on part of the stock only.</div>{% endif %}
+    <div class="note sm">A street needs {{ '8' }} listings across 5 distinct locations before it is
+      drawn at all, which is why few streets qualify: portals publish the street on part of the
+      stock only, and one building can supply most of a street's listings.
+      {% if ch.street_thin %}{{ ch.street_thin|length }} more street{{ 's' if ch.street_thin|length > 1 }}
+      had listings but not enough independent evidence.{% endif %}</div>
+    {% else %}<div class="note sm">No street at {{v.postcode}} yet has enough independent listings to
+      quote a reliable median. Portals publish the street on part of the stock only.</div>{% endif %}
   </div>
 </div>
 

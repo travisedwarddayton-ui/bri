@@ -15,6 +15,7 @@ import re
 import time
 
 import lance
+import numpy as np
 import pandas as pd
 
 LH = "/mnt/projects/Deathstar-Lakehouse/lance/Bartholdi"
@@ -842,25 +843,109 @@ def _type_label(v):
     return _TYPE_LABEL.get(s, s.replace("_", " ").title() or "Other")
 
 
+# A median drawn as a bare bar claims a precision it does not have. In postcode
+# 08025 the loft group is five listings with a standard deviation of 2,464 on a
+# median of 3,034: a coin flip, drawn the same weight as the 272-listing flat
+# group beside it. So every group estimate here ships with an interval, and the
+# interval is what the reader is meant to look at.
+#
+# Three choices worth stating, because each changes the number:
+#
+# 1. RESAMPLE CLUSTERS, NOT ROWS. listings_fact holds 12,998 in-scope rows across
+#    6,358 distinct block_keys, and block_key is street + area bucket + floor,
+#    which resolves to a single physical unit about 86% of the time. Two rows in
+#    one block are usually the same flat on two portals that survived dedup, so
+#    they are not independent evidence. Resampling rows would narrow every
+#    interval by roughly sqrt(2) and the narrowing would be fiction.
+# 2. WORK ON THE LOG. Asking price per m2 is right-skewed (skew 1.22); logged it
+#    is near symmetric (-0.31). The bootstrap runs on logs and the interval is
+#    exponentiated back, so it is multiplicative around the median rather than
+#    symmetric in euros.
+# 3. A FIXED SEED. The same postcode must produce the same interval on every
+#    reload. A confidence interval that twitches between refreshes reads as a
+#    bug to anyone watching, and rightly so.
+_BOOT = 1500
+_MIN_LISTINGS = 8      # same floor the investment score already uses for a peer group
+_MIN_BLOCKS = 5        # ...and it must be that many DISTINCT physical locations
+
+
+def _cluster_bootstrap_median(values, clusters, n_boot=_BOOT, seed=17):
+    """Percentile CI for a median, resampling whole clusters with replacement.
+
+    Returns (lo, hi) in the units of `values`, or None when there is not enough
+    independent evidence to say anything.
+    """
+    v = np.asarray(values, dtype="float64")
+    c = np.asarray(clusters)
+    ok = np.isfinite(v) & (v > 0)
+    v, c = v[ok], c[ok]
+    uniq = pd.unique(c)
+    if len(v) < _MIN_LISTINGS or len(uniq) < _MIN_BLOCKS:
+        return None
+
+    logs = np.log(v)
+    by_cluster = [logs[c == u] for u in uniq]
+    rng = np.random.default_rng(seed)
+    k = len(by_cluster)
+    draws = rng.integers(0, k, size=(n_boot, k))
+    meds = np.empty(n_boot)
+    for i in range(n_boot):
+        meds[i] = np.median(np.concatenate([by_cluster[j] for j in draws[i]]))
+    lo, hi = np.percentile(meds, [2.5, 97.5])
+    return float(np.exp(lo)), float(np.exp(hi))
+
+
+def group_intervals(df, by, label_fn=None, top=None):
+    """[{label, n, blocks, median, lo, hi, width_pct}] for groups with enough evidence.
+
+    Groups that cannot clear the floor are NOT drawn with a shrugging interval;
+    they are returned separately so the page can say what it is not showing.
+    """
+    shown, thin = [], []
+    for key, g in df.groupby(by):
+        label = label_fn(key) if label_fn else str(key)
+        n, blocks = len(g), int(g.block_key.nunique())
+        med = float(g.price_per_m2.median())
+        ci = _cluster_bootstrap_median(g.price_per_m2.values, g.block_key.values)
+        if ci is None:
+            thin.append(dict(label=label, n=n, blocks=blocks, median=int(med)))
+            continue
+        lo, hi = ci
+        shown.append(dict(label=label, n=n, blocks=blocks, median=int(round(med)),
+                          lo=int(round(lo)), hi=int(round(hi)),
+                          # how wide the interval is relative to the estimate; this
+                          # is the honest "how much should I trust this row" number
+                          width_pct=round(100.0 * (hi - lo) / med, 1)))
+    shown.sort(key=lambda r: -r["median"])
+    thin.sort(key=lambda r: -r["n"])
+    if top:
+        shown = shown[:top]
+    return shown, thin
+
+
 def acm_charts(postcode="08002", min_n=3, top_streets=8):
     """The four requirement clauses as chart-ready series, all at postcode grain."""
     cols = ("postcode", "transaction_type", "property_type", "price_per_m2", "built_m2",
             "current_price", "days_on_market", "street", "is_rented_with_tenants",
-            "price_cut_count", "codi_barri")
+            "price_cut_count", "codi_barri", "block_key")
     lf = _scope(_t("listings_fact", cols))
     sale = lf[lf.transaction_type == "sale"]
     here = sale[sale.postcode == postcode]
 
     # ---- per type of buildings ----
-    ty = here.assign(lbl=here.property_type.map(_type_label)).groupby("lbl").price_per_m2
+    ty = here.assign(lbl=here.property_type.map(_type_label))
     by_type = sorted([(f"{k} ({int(v.count())})", int(v.median()))
-                      for k, v in ty if v.count() >= min_n], key=lambda r: -r[1])
+                      for k, v in ty.groupby("lbl").price_per_m2 if v.count() >= min_n],
+                     key=lambda r: -r[1])
+    type_ci, type_thin = group_intervals(ty, "lbl")
 
     # ---- per street (Yves' clause) ----
     st = here[here.street.fillna("").str.strip() != ""]
-    stg = st.assign(s=st.street.str.strip().str.title()).groupby("s").price_per_m2
+    stg = st.assign(s=st.street.str.strip().str.title())
     by_street = sorted([(f"{k} ({int(v.count())})", int(v.median()))
-                        for k, v in stg if v.count() >= 2], key=lambda r: -r[1])[:top_streets]
+                        for k, v in stg.groupby("s").price_per_m2 if v.count() >= 2],
+                       key=lambda r: -r[1])[:top_streets]
+    street_ci, street_thin = group_intervals(stg, "s", top=top_streets)
 
     # ---- per square metre: where this postcode's asks actually sit ----
     vals = sorted(here.price_per_m2.tolist())
@@ -925,7 +1010,10 @@ def acm_charts(postcode="08002", min_n=3, top_streets=8):
     partial = years[-1] if years else None            # current year is year-to-date, not a full year
 
     cut = here.price_cut_count.fillna(0)
-    return dict(by_type=by_type, by_street=by_street, dist=dist, tenancy=tenancy,
+    return dict(by_type=by_type, by_street=by_street,
+                type_ci=type_ci, type_thin=type_thin,
+                street_ci=street_ci, street_thin=street_thin,
+                dist=dist, tenancy=tenancy,
                 evo_years=[str(y) for y in years], evo_tx=tx, evo_partial=str(partial),
                 evo_scope=evo_scope, evo_unit=evo_unit, evo_reporting=cover,
                 cut_share=round((cut > 0).mean() * 100) if len(cut) else 0,

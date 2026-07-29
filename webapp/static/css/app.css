@@ -407,6 +407,17 @@ svg .grid{stroke:var(--line);stroke-width:1}
 svg .axis{fill:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 svg .endlab{fill:var(--ink);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 svg .cross{stroke:#98a3ba;stroke-width:1;stroke-dasharray:4 4}
+/* dot-and-whisker: the interval is the mark, the dot is only its estimate.
+   One measure, one hue, no legend. Whisker recedes so the eye lands on the dot,
+   but a wide whisker is still impossible to miss, which is the whole point. */
+svg .dw .whisk{stroke:#8593ad;stroke-width:2;stroke-linecap:round}
+svg .dw .cap{stroke:#8593ad;stroke-width:1.5}
+svg .dw .dot{fill:var(--brand);stroke:#fff;stroke-width:2}
+/* every interval is drawn at the same weight on purpose. Fading the wide ones
+   would recede exactly the rows the reader most needs to notice; the width is
+   already the warning and it does not need help. */
+svg .dw:hover .whisk,svg .dw:hover .cap{stroke:var(--ink)}
+svg .nsm{fill:#9aa6bd;font-size:11px}
 svg .barcat{fill:var(--muted);font-size:13px}
 svg .barlabel{fill:var(--ink);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 .tip{position:absolute;top:56px;background:#0B1B3A;color:#fff;border-radius:10px;padding:9px 11px;font-size:12px;
