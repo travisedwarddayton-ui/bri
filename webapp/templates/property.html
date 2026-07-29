@@ -38,16 +38,6 @@
       <span class="ctsub">— two explanations, opposite actions</span></div>
     <div class="legend"><span class="lg">{{expl.pct}}% {{expl.direction}} comparable stock</span></div>
   </div>
-  {% if expl.enc and not expl.dearer %}
-  <!-- Ranked above the two hypotheses on purpose. If the asset is not the same asset, the
-       comparison that produced the discount is void and neither hypothesis applies. -->
-  <div class="encum">
-    <b>This may not be the same asset as its peers — {{expl.enc.kind}}</b>
-    <span>{{expl.enc.why}}</span>
-    <span class="encsrc">Read from the listing's own wording. A flag here is evidence; the
-      absence of one is not a clearance, because a listing is not obliged to say it.</span>
-  </div>
-  {% endif %}
   <div class="hyp">
     <div class="hcol {{ 'lean' if expl.lean=='mispriced' }}">
       <div class="hh"><b>{{expl.h1_title}}</b><span>{{expl.h1_sub}}</span></div>

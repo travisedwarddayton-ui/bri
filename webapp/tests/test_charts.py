@@ -816,9 +816,15 @@ def test_deep_discounts_carry_their_own_warning():
     check("the warning names the missing-disclosure problem",
           "never do" in ce["deep"], True)
     if fe:
-        check("a flagged listing leans encumbered instead", fe["lean"], "encumbered")
-        check("...and states which encumbrance", fe["enc"]["kind"] in
+        check("a flagged listing leans defect, not bargain", fe["lean"], "quality")
+        check("...and names which encumbrance", fe["enc"]["kind"] in
               [k for k, _r, _w in data._ENCUMBRANCE], True)
+        # it has to reach the reader somewhere, and the place they act on is the checklist
+        dec = data.investment_decision(fk)
+        if dec:
+            check("...and it leads the diligence list",
+                  dec["diligence"][0].startswith("Title:"), True)
+            check("...naming the kind", fe["enc"]["kind"] in dec["diligence"][0], True)
     # a modest discount must NOT be smeared with it
     sc = data.investment_scores()
     for k, v in sc.items():

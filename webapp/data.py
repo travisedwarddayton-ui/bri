@@ -2042,8 +2042,7 @@ def price_explanation(pk):
                         f"never do")
                 for_h2.append(deep)
 
-    lean = ("encumbered" if (enc and not dearer) else
-            "quality" if deep else
+    lean = ("quality" if (enc and not dearer) or deep else
             "mispriced" if len(for_h1) > len(for_h2) else
             "quality" if len(for_h2) > len(for_h1) else "unclear")
     return dict(dearer=dearer, lean=lean, for_h1=for_h1, for_h2=for_h2,
@@ -2227,6 +2226,15 @@ def investment_decision(pk):
     conc = concession(inv.get("dom"), p["price"], reserve)
 
     dili = list(_DILIGENCE_ALWAYS)
+    # Ranked first when present. If the asset is not the same asset, the comparison that
+    # produced the discount is void, and that outranks anything else on the list. Stated as
+    # one line to check rather than a panel that explains the concept: the reader buys these
+    # for a living. Recall is about a third, so a clear read is never a clearance.
+    _enc = encumbrance(pk)
+    if _enc and comp["vs_dir"] == "below":
+        dili.insert(0, f"Title: this listing reads as {_enc['kind']}. {_enc['why']} Confirm "
+                       f"before anything else, because it decides whether the comparable "
+                       f"value applies at all.")
     if conc and not conc.get("thin") and conc.get("share") is not None and conc["need_pct"] > 0:
         if conc["share"] < 20:
             dili.insert(0, f"Reserve is {conc['need_pct']:.0f}% below ask, and only "
