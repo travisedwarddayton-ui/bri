@@ -169,13 +169,35 @@ def test_decision_reserve():
 
 
 def test_no_fabricated_price_history():
-    """There is no asking-price series in this model, so nothing may claim one."""
+    """No asking-price series exists for the app to plot, so nothing may claim one.
+
+    This used to measure listing_observation directly, and that stopped being the right
+    table. An archival idealista backfill now sits in it: 17,892 snapshots of 4,241
+    listings spanning 2015 to 2024, tagged crawl_run_id 'archive:*', contract_version 1,
+    postcode null throughout, and with rent and sale conflated in one price_per_m2 column
+    — the 2021 median there is 19, which is a monthly rent per m2, not a sale price.
+
+    The app does not read any of it. build_listings_fact has an INCLUDE_ARCHIVAL flag,
+    it is off, and listings_fact holds only the live crawl. What has to stay true is the
+    thing every median on every page depends on: each row plotted was seen in the current
+    crawl. If someone turns that flag on, this fails — which is the point, because the
+    charts would then be folding a 2015 asking price into a median of today's market
+    without a single line of code saying so.
+    """
     print("\nGuard · no price history exists to plot")
-    o = raw("listing_observation", ["observed_at"])
-    span = pd.to_datetime(o.observed_at.astype(str).str.slice(0, 19), errors="coerce")
-    hours = (span.max() - span.min()).total_seconds() / 3600
-    print(f"  note  every observation sits inside {hours:.1f} hours")
-    check("observation window under 14 days", hours < 24 * 14, True)
+    o = raw("listing_observation", ["observed_at", "crawl_run_id"])
+    arch = o.crawl_run_id.astype(str).str.startswith("archive:")
+    print(f"  note  {int(arch.sum()):,} archival observations sit unread in listing_observation")
+
+    lf = data._scope(raw("listings_fact", ["property_key", "property_type", "price_per_m2",
+                                           "built_m2", "last_seen_at", "first_seen_at"]))
+    seen = pd.to_datetime(lf.last_seen_at.astype(str).str.slice(0, 19), errors="coerce")
+    first = pd.to_datetime(lf.first_seen_at.astype(str).str.slice(0, 19), errors="coerce")
+    hours = (seen.max() - first.min()).total_seconds() / 3600
+    print(f"  note  every plotted row was seen inside {hours:.1f} hours")
+    check("plotted rows all come from the current crawl", hours < 24 * 14, True)
+    check("no archival column has been switched on",
+          "currently_listed" in lf.columns, False)
 
 
 

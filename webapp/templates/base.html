@@ -34,6 +34,11 @@
     <main class="main">{% block main %}{% endblock %}</main>
   </div>
 </div>
+<div class="cx" id="cx" hidden>
+  <button class="cx-close" type="button" aria-label="Close chart">✕</button>
+  <div class="cx-shell" role="dialog" aria-modal="true" aria-label="Enlarged chart"></div>
+  <div class="cx-hint">Esc or click outside to close</div>
+</div>
 <script>
 // Saved properties. The set of saved ids is the only piece of state in this product
 // that the user creates rather than the corpus supplying, so it is the only thing kept
@@ -105,6 +110,114 @@ window.BRIFav = (function(){
   sb.addEventListener('click', function(e){ if(e.target.closest('a')) set(false); });
   document.addEventListener('keydown', function(e){ if(e.key==='Escape') set(false); });
   addEventListener('resize', function(){ if(innerWidth>760) set(false); });
+})();
+
+// Charts: the crosshair binder, and enlarging.
+//
+// The binder used to be pasted at the foot of market.html and valuation.html, and the two
+// copies had already drifted: one re-formatted the tooltip value by stripping every
+// non-digit and re-running toLocaleString, so "€3,838" reached the reader as "3,838" with
+// the currency silently dropped. The server formats every number it emits; the client's
+// job is to place it, not to re-derive it. One binder now — and because it can be re-run
+// against a detached node, a cloned card keeps its crosshair, which is what makes
+// enlarging work at all.
+//
+// Enlarging clones rather than moves the card: the page underneath keeps its layout, so
+// closing cannot leave a hole, and nothing has to be put back.
+window.BRIChart = (function(){
+  function bindLine(card){
+    if(card.dataset.cxBound) return;                    // scan() is safe to call twice
+    var svg = card.querySelector('svg.line'), tip = card.querySelector('.tip');
+    if(!svg || !tip || !svg.dataset.hits) return;
+    var hits; try { hits = JSON.parse(svg.dataset.hits); } catch(e){ return; }
+    if(!hits.length) return;
+    card.dataset.cxBound = '1';
+    var cross = svg.querySelector('.cross'), top = +svg.dataset.top, bot = +svg.dataset.bot;
+    function read(clientX){
+      var r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+      if(!r.width) return;
+      var x = (clientX - r.left) / r.width * vb.width;
+      var h = hits.reduce(function(a,b){ return Math.abs(b.x-x) < Math.abs(a.x-x) ? b : a; });
+      if(cross){
+        cross.setAttribute('x1',h.x); cross.setAttribute('x2',h.x);
+        cross.setAttribute('y1',top); cross.setAttribute('y2',bot);
+        cross.style.display = 'block';
+      }
+      tip.innerHTML = '<b>'+h.month+'</b>' + h.rows.map(function(o){
+        return '<span><i style="background:'+o.color+'"></i>'+o.name+' '+o.val+'</span>';
+      }).join('');
+      tip.style.display = 'block';
+      tip.style.left = Math.min(Math.max(h.x/vb.width*r.width, 70), r.width-110) + 'px';
+    }
+    function hide(){ if(cross) cross.style.display='none'; tip.style.display='none'; }
+    svg.addEventListener('mousemove', function(e){ read(e.clientX); });
+    svg.addEventListener('mouseleave', hide);
+    // A touch screen has no hover. Only the enlarged copy reads on drag, because on the
+    // page a tap has to mean "enlarge" — there is nothing else it could usefully mean
+    // when the chart is too small to aim at.
+    if(card.closest('.cx')){
+      svg.addEventListener('touchstart', function(e){ read(e.touches[0].clientX); }, {passive:true});
+      svg.addEventListener('touchmove', function(e){
+        e.preventDefault();                             // drag reads the chart, it does not pan the sheet
+        read(e.touches[0].clientX);
+      }, {passive:false});
+      // deliberately no touchend handler: hiding on lift would clear the reading at the
+      // exact moment the finger stops covering it. It stays until the next touch moves it.
+    }
+  }
+
+  var ov = null, shell = null;
+  function els(){
+    if(!ov){ ov = document.getElementById('cx'); shell = ov && ov.querySelector('.cx-shell'); }
+    return !!ov;
+  }
+  function open(card){
+    if(!els()) return;
+    var c = card.cloneNode(true);
+    delete c.dataset.cxBound;                           // the clone needs its own handlers
+    var b = c.querySelector('.cx-btn'); if(b) b.remove();
+    // cloneNode copies inline style, so a crosshair left showing on the page would arrive
+    // in the overlay pointing at a year nobody asked about. The copy opens clean.
+    var t = c.querySelector('.tip'); if(t){ t.style.display='none'; t.innerHTML=''; }
+    var x = c.querySelector('.cross'); if(x) x.style.display='none';
+    shell.innerHTML = ''; shell.appendChild(c);
+    bindLine(c);
+    ov.hidden = false;
+    document.body.style.overflow = 'hidden';
+    ov.querySelector('.cx-close').focus();
+  }
+  function close(){
+    if(!els() || ov.hidden) return;
+    ov.hidden = true; shell.innerHTML = '';
+    document.body.style.overflow = '';
+  }
+  // A chartcard holding a table rather than an SVG is not a chart and gets no control.
+  function scan(root){
+    var r = root || document;
+    r.querySelectorAll('.chartcard').forEach(function(card){
+      if(card.closest('.cx') || !card.querySelector('svg') || card.querySelector('.cx-btn')) return;
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'cx-btn'; b.title = 'Enlarge';
+      b.setAttribute('aria-label', 'Enlarge chart'); b.textContent = '⤢';
+      card.appendChild(b);
+    });
+    r.querySelectorAll('.line-card').forEach(function(c){ if(!c.closest('.cx')) bindLine(c); });
+  }
+
+  document.addEventListener('click', function(e){
+    if(e.target.closest('.cx-close')){ close(); return; }
+    if(e.target.closest('.cx')){                        // inside the overlay
+      if(!e.target.closest('.cx-shell')) close();       // backdrop dismisses; the sheet does not
+      return;
+    }
+    var btn = e.target.closest('.cx-btn');
+    var card = btn ? btn.closest('.chartcard')
+                   : (e.target.closest('.chartcard svg') ? e.target.closest('.chartcard') : null);
+    if(card) open(card);
+  });
+  document.addEventListener('keydown', function(e){ if(e.key === 'Escape') close(); });
+  document.addEventListener('DOMContentLoaded', function(){ scan(); });
+  return {bindLine:bindLine, scan:scan, open:open, close:close};
 })();
 
 // Header typeahead. Every row comes from /api/suggest, which reads listings_fact live —
