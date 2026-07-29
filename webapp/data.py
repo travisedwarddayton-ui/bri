@@ -344,15 +344,26 @@ def listings(op="", q="", limit=24, sort=DEFAULT_SORT, page=1):
     _label, col, asc = SORTS.get(sort, SORTS[DEFAULT_SORT])
     scores = investment_scores()        # tiles carry the position on every sort
     if sort == "opportunity":
-        # unscored listings have no valid peer group, so they sort last with a reason
-        # rather than being silently dropped from a grid that claims to rank everything
-        lf = lf.assign(_score=lf.property_key.map(lambda k: scores.get(k, {}).get("score")))
-        col = "_score"
+        # VERDICT FIRST, then score inside it. Ranking on the raw score put "Check why" at
+        # the top of a list headed "best investment opportunity": 34 of the top 40 were amber,
+        # because the score's pressure term rewarded the same staleness the verdict warns
+        # about. A grid that promises the best must lead with what it itself calls the best.
+        # Unscored stock has no peer group, so it sorts last with a reason rather than being
+        # dropped from a grid that claims to rank everything.
+        rank = {"good": 0, "mid": 1, "bad": 2}
+        lf = lf.assign(
+            _verdict=lf.property_key.map(
+                lambda k: rank.get((scores.get(k) or {}).get("v_band"), 3)),
+            _score=lf.property_key.map(lambda k: (scores.get(k) or {}).get("score")))
+        lf = lf.sort_values(["_verdict", "_score", "property_key"],
+                            ascending=[True, False, True], na_position="last")
+        col = None
     # na_position last in both directions: a listing with no days-on-market, no recorded
     # cut or no peer group is missing that fact, and missing is not "lowest"
     # property_key breaks ties so paging is stable: without it two listings at the same
     # price can swap order between requests and one of them is then never shown
-    lf = lf.sort_values([col, "property_key"], ascending=[asc, True], na_position="last")
+    if col:
+        lf = lf.sort_values([col, "property_key"], ascending=[asc, True], na_position="last")
     pages = max(1, -(-matched // limit))
     page = min(max(int(page or 1), 1), pages)
     start = (page - 1) * limit
@@ -1054,10 +1065,15 @@ def investment_scores():
     disc = ok.disc_pct.clip(-40, 40)
     s_disc = (disc + 40) / 80
 
-    # seller pressure: cuts already made, plus time on market against the barri's own median
+    # Seller pressure: a seller who has ALREADY MOVED on price, plus time on market — but the
+    # time term stops paying at 2x the barri's median. It used to run to 3x, which meant the
+    # score kept rewarding a listing the longer the market refused it, so the highest-scoring
+    # stock was systematically the stock the verdict flags as "check why". Beyond ordinary
+    # staleness, more days is not more opportunity; it is the same opportunity with more risk,
+    # and that belongs in the verdict, not in the ranking.
     cuts = (ok.price_cut_count.fillna(0) > 0).astype(float)
-    dom_ratio = (ok.days_on_market / ok.barri_dom.replace(0, pd.NA)).fillna(1).clip(0, 3)
-    s_press = (0.5 * cuts + 0.5 * (dom_ratio / 3)).clip(0, 1)
+    dom_ratio = (ok.days_on_market / ok.barri_dom.replace(0, pd.NA)).fillna(1).clip(0, 2)
+    s_press = (0.6 * cuts + 0.4 * (dom_ratio / 2)).clip(0, 1)
 
     # exit: fewer months of inventory is easier to sell out of. 12+ months scores zero.
     s_liq = (1 - (ok.months.fillna(ok.months.median()) / 12)).clip(0, 1)
