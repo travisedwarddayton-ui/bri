@@ -358,7 +358,16 @@ def market():
     leads = barchart([(f"{r['barri'][:24]} ({r['listed']} listed)", r["per_listing"])
                       for r in lead_rows], W=760, pl=230, pr=64) if lead_rows else None
     mombar = barchart([(d, v) for d, v in mom], pl=168, signed=True)
+    # The evolution panels. Asking and rent are drawn SEPARATELY and never joined to the
+    # live crawl: the published asking series stops in 2015 and the crawl starts in
+    # 2026-07, so one line across that gap would invent an eleven-year trend.
+    pe = data.price_evolution()
+    evo_ask = linechart({"Asking €/m²": (S1, pe["values"])}, pe["years"],
+                        unit="€") if pe else None
+    evo_rent = linechart({"Registered rent": (S3, pe["rent_values"])}, pe["rent_years"],
+                         unit="€") if pe and pe["rent_values"] else None
     return render_template("market.html", active="market", kpis=kpis, line=line,
+                           pe=pe, evo_ask=evo_ask, evo_rent=evo_rent,
                            stock=stock, mombar=mombar, s3=S3,
                            ced=data.cedula_pipeline(), absorb=absorb, leads=leads,
                            mn=data.market_notes(),
@@ -554,10 +563,15 @@ AGENT_SYSTEM = (
  "sourced rather than guessing — but if the DATA holds a CLOSE substitute, give that figure first, labelled "
  "for what it is, and then name the gap. A refusal with a usable number beside it beats a bare refusal. "
  "HARD RULE: every number you write must appear verbatim in the DATA above. You may quote it, round it, or "
- "say it is not available. You may NOT construct one. In particular, never write a figure for a past year "
- "or any other period the DATA does not contain: there is no asking-price history in this model, so a "
- "sentence like 'up from EUR X in 2021' is fabricated no matter how reasonable it sounds. If you catch "
- "yourself about to write a number you cannot point at, write 'not sourced' instead. "
+ "say it is not available. You may NOT construct one. If you catch yourself about to write a number you "
+ "cannot point at, write 'not sourced' instead.\n"
+ "HISTORY: this model now HAS some, and it is ragged, so check the window before answering about a past "
+ "period. Asking EUR/m2 per barri runs 2009-2015. Registered rent runs 2007-2025 but is CITYWIDE, one "
+ "figure for all of Barcelona, so never quote it for a barri or a property. Notarial transactions run "
+ "2021-2026. The live asking crawl starts 2026-07. Between 2016 and 2025 there is no barri-level asking "
+ "figure at all, so a sentence like 'up from EUR X in 2021' is still fabricated. Say which window a "
+ "figure comes from whenever you quote one, and never join two series across a gap as if they were one "
+ "line: they are different measurements. "
  "When the DATA carries a fitted TREND, state its direction and rate in the "
  "answer (it is drawn on the chart as a dashed line) and never treat a bin marked PARTIAL as a full period. "
  "No markdown headings; answer in under 80 words. /no_think")

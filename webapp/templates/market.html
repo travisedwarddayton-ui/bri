@@ -56,6 +56,67 @@
     so they share one axis. The newest year is partial and is excluded from the fitted trend.</div>
 </div>
 
+{% if pe %}
+<div class="twocol">
+  <!-- evolution of asking €/m², the brief's first clause -->
+  <div class="chartcard line-card">
+    <div class="charthead"><div class="ct">Asking €/m² per year
+        <span class="ctsub">— {{pe.first}} to {{pe.last}}</span></div>
+      <div class="legend"><span class="lg"><i style="background:{{s1}}"></i>city, per barri series</span></div></div>
+    <svg class="line" viewBox="0 0 {{evo_ask.W}} {{evo_ask.H}}" preserveAspectRatio="xMidYMid meet"
+         data-hits='{{ evo_ask.hits|tojson }}' data-top="{{evo_ask.plot_top}}" data-bot="{{evo_ask.plot_bot}}">
+      {% for t in evo_ask.yticks %}
+        <line class="grid" x1="58" x2="{{evo_ask.W-70}}" y1="{{t.y}}" y2="{{t.y}}"/>
+        <text class="axis" x="52" y="{{t.y+4}}" text-anchor="end">{{t.label}}</text>
+      {% endfor %}
+      {% for t in evo_ask.xticks %}<text class="axis" x="{{t.x}}" y="{{evo_ask.H-8}}" text-anchor="middle">{{t.label}}</text>{% endfor %}
+      <line class="cross" x1="0" x2="0" y1="0" y2="0"/>
+      {% for p in evo_ask.plines %}
+        <polyline points="{{p.pts}}" fill="none" stroke="{{p.color}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle cx="{{p.end_x}}" cy="{{p.end_y}}" r="4" fill="{{p.color}}"/>
+      {% endfor %}
+    </svg>
+    <div class="tip"></div>
+    <div class="note sm">Barris reporting each year:
+      {% for y in pe.years %}<b>{{y}}</b> {{pe.n[loop.index0]}}{{ ", " if not loop.last }}{% endfor %}.
+      A year built on {{pe.n|min}} barris and one built on {{pe.n|max}} are not the same
+      measurement, so the count is printed rather than smoothed away.
+      <b>This series ends in {{pe.gap_to - pe.gap_from}} years before the live figures above.</b>
+      It stops in {{pe.gap_from}}; the crawl behind every other panel starts in {{pe.gap_to}}.
+      Nothing joins them, because a line across that gap would be a trend nobody measured.</div>
+  </div>
+
+  <!-- registered rent: the only rent in the model -->
+  {% if evo_rent %}
+  <div class="chartcard line-card">
+    <div class="charthead"><div class="ct">Registered rent per month
+        <span class="ctsub">— contracted, not asked</span></div>
+      <div class="legend"><span class="lg"><i style="background:{{s3}}"></i>citywide</span></div></div>
+    <svg class="line" viewBox="0 0 {{evo_rent.W}} {{evo_rent.H}}" preserveAspectRatio="xMidYMid meet"
+         data-hits='{{ evo_rent.hits|tojson }}' data-top="{{evo_rent.plot_top}}" data-bot="{{evo_rent.plot_bot}}">
+      {% for t in evo_rent.yticks %}
+        <line class="grid" x1="58" x2="{{evo_rent.W-70}}" y1="{{t.y}}" y2="{{t.y}}"/>
+        <text class="axis" x="52" y="{{t.y+4}}" text-anchor="end">{{t.label}}</text>
+      {% endfor %}
+      {% for t in evo_rent.xticks %}<text class="axis" x="{{t.x}}" y="{{evo_rent.H-8}}" text-anchor="middle">{{t.label}}</text>{% endfor %}
+      <line class="cross" x1="0" x2="0" y1="0" y2="0"/>
+      {% for p in evo_rent.plines %}
+        <polyline points="{{p.pts}}" fill="none" stroke="{{p.color}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle cx="{{p.end_x}}" cy="{{p.end_y}}" r="4" fill="{{p.color}}"/>
+      {% endfor %}
+    </svg>
+    <div class="tip"></div>
+    <div class="note sm">Rents registered with the deposit registry, so this is what tenants
+      actually contracted, not what a portal asked. It matters here more than elsewhere:
+      Barcelona is a <b>zona de mercat residencial tens</b>, where rent is capped at the lower
+      of the previous contract and the reference index, so an asking rent is not a rent.
+      <b>Citywide only.</b> There is no barri or property figure behind it, so it cannot
+      produce a yield for any individual asset and must never be quoted as if it could.</div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="twocol">
   <!-- median asking €/m² by district (de-duplicated listings) -->
   <div class="chartcard">

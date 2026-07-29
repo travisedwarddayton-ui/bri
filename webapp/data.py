@@ -36,7 +36,17 @@ def _t(name, cols=None):
     if hit and now - hit[0] < _TABLE_TTL:
         return hit[1]
     ds = lance.dataset(f"{LH}/{name}.lance")
-    df = ds.to_table(columns=list(cols) if cols else None).to_pandas()
+    want = list(cols) if cols else None
+    # _scope decides what "on the market" means by reading currently_listed, but the call
+    # sites all select explicit column lists, so without this the filter would silently be
+    # a no-op on every one of them: the column simply would not be in the frame. Carried
+    # here once rather than added to fifteen tuples, and only when the table actually has
+    # it, so this works before and after the fact table is rebuilt with archival rows.
+    if want and name == "listings_fact":
+        have = {f.name for f in ds.schema}
+        if "currently_listed" in have and "currently_listed" not in want:
+            want.append("currently_listed")
+    df = ds.to_table(columns=want).to_pandas()
     _tcache[key] = (now, df)
     return df
 
@@ -297,6 +307,44 @@ def market_kpis():
         dict(label="Transactions (12m)", value=f"{tr:,}", delta="notarial register", tone="neutral"),
         dict(label="Demand momentum", value=f"{delta:+.1f}%", delta="12m vs prior 12m", tone="good" if delta >= 0 else "bad"),
     ]
+
+def price_evolution():
+    """The evolution of asking price, which this model could not answer until now.
+
+    Citywide asking EUR/m2 by year, from the series the Ajuntament publishes per barri
+    (idealista's own figures). Every point carries n, the number of barris reporting that
+    year, because a year built on nine barris and a year built on seventy-three are not
+    the same measurement and a bare line hides that completely.
+
+    Deliberately NOT joined to the live crawl. The published series stops in 2015 and the
+    crawl starts in 2026-07, so drawing them as one line would invent an eleven-year
+    trend out of a gap. They are returned separately and the gap is stated on the page.
+    """
+    try:
+        s = _t("re_fact_price_series", ("metric", "codi_barri", "year", "value", "n"))
+    except Exception:
+        return None
+    ask = s[s.metric == "asking_eur_m2"]
+    if ask.empty:
+        return None
+    city = ask[ask.codi_barri == 0].set_index("year").value.to_dict()
+    per_barri = ask[ask.codi_barri != 0]
+    counts = per_barri.groupby("year").size().to_dict()
+    medians = per_barri.groupby("year").value.median().to_dict()
+    years = sorted(set(city) | set(medians))
+    if not years:
+        return None
+    rent = s[s.metric == "rent_eur_month"].set_index("year")
+    return dict(
+        years=[str(y) for y in years],
+        # the city row where the publisher gives one, else the median of the barris
+        values=[float(city.get(y) or medians.get(y) or 0) for y in years],
+        n=[int(counts.get(y, 0)) for y in years],
+        first=years[0], last=years[-1],
+        rent_years=[str(y) for y in sorted(rent.index)],
+        rent_values=[float(rent.loc[y, "value"]) for y in sorted(rent.index)],
+        gap_from=years[-1], gap_to=2026)
+
 
 def asking_by_district():
     lf = _t("listings_fact", ("codi_districte", "price_per_m2"))
@@ -860,10 +908,23 @@ _OUT_OF_SCOPE = {"trastero", "garage", "parking", "land", "solar"}   # not what 
 
 
 def _scope(lf):
-    """Residential + small office only, priced sanely, real floor area."""
+    """Residential + small office only, priced sanely, real floor area, ON THE MARKET.
+
+    The liveness clause is the one that has to be here rather than at each call site.
+    listings_fact can now be built with the archival idealista sightings included
+    (INCLUDE_ARCHIVAL in build_listings_fact), which is what gives per-unit asking
+    history, and the cost is that the table then also holds properties last advertised
+    in 2019. Every current-market surface in this app funnels through _scope, so this
+    is the single place that decides what "on the market" means. Written defensively
+    because the column only exists once the fact table has been rebuilt with the flag;
+    until then nothing is archival and the filter is a no-op.
+    """
     t = lf.property_type.fillna("").str.lower()
-    return lf[(~t.isin(_OUT_OF_SCOPE)) & (lf.price_per_m2 > 1000) &
-              (lf.price_per_m2 < 20000) & (lf.built_m2 > 20)]
+    out = lf[(~t.isin(_OUT_OF_SCOPE)) & (lf.price_per_m2 > 1000) &
+             (lf.price_per_m2 < 20000) & (lf.built_m2 > 20)]
+    if "currently_listed" in out.columns:
+        out = out[out.currently_listed.fillna(True)]
+    return out
 
 
 def _type_label(v):
@@ -2288,6 +2349,12 @@ _SOURCE_TABLE = {
     # failure this ledger exists to catch.
     "archive:idealista": ("listing_observation",
                           "Nothing on screen yet — the history it feeds is not built"),
+    "opendata:price_series": ("re_fact_price_series",
+                              "Asking €/m² per barri by year, on the Market page"),
+    "incasol:rent": ("re_fact_price_series",
+                     "The only rent in the model. Citywide, so no yield per property"),
+    "agency:commentary": ("agency_commentary",
+                          "Read by the analyst when asked how the market is being sold"),
     "register:energy": ("bcn_real_estate_energy_certificate",
                         "Forward supply: intent to advertise, sale vs rent, per postcode"),
     "register:cedula": ("bcn_real_estate_certificate_occupancy",
@@ -2352,7 +2419,13 @@ _STATUS_LABEL = {"ingested": "in the model", "available": "open, not ingested ye
 # archived idealista load is a SUBSET of the shared evidence layer, which fotocasa, pisos
 # and habitaclia also write to. Counting the table would credit idealista with all 70,067
 # of their rows, which is the kind of number that goes into a client deck and is wrong.
-_SOURCE_FILTER = {"archive:idealista": ("listing_observation", "source_id = 'idealista'")}
+_SOURCE_FILTER = {
+    "archive:idealista": ("listing_observation", "source_id = 'idealista'"),
+    # two ledger entries, one table: the price series and the rent series live together
+    # in re_fact_price_series, so each counts only its own metrics
+    "opendata:price_series": ("re_fact_price_series", "metric != 'rent_eur_month'"),
+    "incasol:rent": ("re_fact_price_series", "metric = 'rent_eur_month'"),
+}
 
 
 def _rows_for(key, tbl):
