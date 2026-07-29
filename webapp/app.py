@@ -475,6 +475,11 @@ AGENT_SYSTEM = (
  "GROUNDING: if a figure would need a named gap table (rent, yield, tenancy, holdings), say it is not yet "
  "sourced rather than guessing — but if the DATA holds a CLOSE substitute, give that figure first, labelled "
  "for what it is, and then name the gap. A refusal with a usable number beside it beats a bare refusal. "
+ "HARD RULE: every number you write must appear verbatim in the DATA above. You may quote it, round it, or "
+ "say it is not available. You may NOT construct one. In particular, never write a figure for a past year "
+ "or any other period the DATA does not contain: there is no asking-price history in this model, so a "
+ "sentence like 'up from EUR X in 2021' is fabricated no matter how reasonable it sounds. If you catch "
+ "yourself about to write a number you cannot point at, write 'not sourced' instead. "
  "When the DATA carries a fitted TREND, state its direction and rate in the "
  "answer (it is drawn on the chart as a dashed line) and never treat a bin marked PARTIAL as a full period. "
  "No markdown headings; answer in under 80 words. /no_think")

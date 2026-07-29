@@ -50,7 +50,8 @@
       <span class="gl">{{ r.licence }} · {{ r.status.replace('_',' ') }}</span>
       <b>{{r.name}}</b>
       <span class="ga">{{r.provider}} · {{r.grain}}</span>
-      <span class="ga unlock">{{ r.unlocks or r.carries }}</span>
+      {% if r.mismatch %}<span class="ga unlock mismatch">⚠ {{r.mismatch}}</span>
+      {% else %}<span class="ga unlock">{{ r.unlocks or r.carries }}</span>{% endif %}
     </div>
     {% endfor %}
   </div>

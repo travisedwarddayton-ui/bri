@@ -279,8 +279,18 @@ def asking_by_district():
     return sorted([(dd[int(k)], int(v)) for k, v in g.items()], key=lambda r: -r[1])
 
 def tx_by_year():
-    tr = _t("re_transactions", ("any", "nombre", "suppressed"))
-    g = tr[tr.suppressed == False].groupby("any").nombre.sum().dropna()
+    """RESIDENTIAL notarial transactions per year.
+
+    It used to sum every typology under a chart headed "Residential transactions per year",
+    so 2025 read 26,192 when residential was 16,645: the balance was 32,288 parking spaces
+    across the series, plus shops, offices and building plots. That also put the app at odds
+    with itself, because the Market KPI reads the residential rolling 12 months from
+    re_barri_master (16,434) and the agent quoted the inflated figure back at it.
+    """
+    tr = _t("re_transactions", ("any", "nombre", "suppressed", "tipologia_desc"))
+    res = tr[(tr.suppressed == False) &
+             tr.tipologia_desc.fillna("").str.contains("esidencial", case=False)]
+    g = res.groupby("any").nombre.sum().dropna()
     g = g[g.index >= 2019]
     return [str(int(y)) for y in g.index], [int(v) for v in g.values]
 
@@ -624,8 +634,9 @@ def _intent_line():
         aff = ("AFFORDABILITY (median asking price divided by median household income in that "
                "barri — this says WHO THE BUYER IS, not how fast stock clears). Local money can "
                "reach: " + ", ".join(f"{r['barri']} {r['pti']}x" for r in cheap)
-               + ". Bought with money from outside the barri: "
-               + ", ".join(f"{r['barri']} {r['pti']}x" for r in dear)
+               + f". LEAST AFFORDABLE of all is {af[-1]['barri']} at {af[-1]['pti']}x; the rest of "
+                 "the top three, in order, are: "
+               + ", ".join(f"{r['barri']} {r['pti']}x" for r in reversed(dear))
                + ". Measured against months of inventory this correlates only r=0.26, so use it "
                  "to describe the buyer pool and never to forecast a sale.\n")
     except Exception:
@@ -661,6 +672,10 @@ def chat_context(user_msg=""):
         "",
         "LIVE DATA (Deathstar-Lakehouse, Bartholdi tenant; read-only):",
         "Market KPIs: " + " | ".join(f"{k['label']} = {k['value']} ({k['delta']})" for k in kp),
+        # named explicitly, because the model answered the citywide median with a district
+        # figure and called it citywide
+        f"The CITYWIDE median asking price is {kp[0]['value']}/m2. The per-district numbers "
+        f"below are NOT the citywide figure; do not quote one as the other.",
         "Median asking EUR/m2 by district: " + ", ".join(f"{d} {v}" for d, v in ask),
         "Demand momentum (12m vs prior 12m) by district: " + ", ".join(f"{d} {v}%" for d, v in mom),
         _intent_line(),
@@ -1623,9 +1638,30 @@ _SOURCE_TABLE = {
     "opendata:renda": ("re_fact_barri_signal", "Income and Gini per barri in the panel"),
     "opendata:cadastre": ("re_fact_barri_signal", "Cadastral €/m², the ACM benchmark"),
     "opendata:turisme": ("re_hut", "Tourist-licence density, a yield and regulation driver"),
-    "opendata:demografia": ("re_barri_profile", "Population and household structure per barri"),
-    "opendata:mercat": ("re_barri_master", "Second-hand asking series per barri"),
+    # re_barri_profile holds a written market profile and its embedding, NOT population or
+    # household structure. It powers comparable-market search; the demography the ledger
+    # describes is not in the lake, so this row is a gap wearing an ingested badge.
+    "opendata:demografia": (None, None),
+    # re_barri_master holds transactions, cadastral, income and HUT columns. There is no
+    # second-hand asking SERIES in it, and no asking series anywhere in the model.
+    "opendata:mercat": (None, None),
 }
+# Sources the ledger records as ingested whose claimed content is not actually in the lake.
+# Found by auditing each row against its table rather than trusting the ledger, and kept
+# visible instead of quietly deleted: a source inventory that hides its own errors is worse
+# than one that has none.
+_LEDGER_WRONG = {
+    "opendata:demografia":
+        "Ledger says population and household structure. The table it maps to holds a written "
+        "market profile and an embedding, which is what powers comparable-market search. No "
+        "population or household data is in the lakehouse.",
+    "opendata:mercat":
+        "Ledger says a second-hand asking series. No asking price SERIES exists anywhere in "
+        "the model: every listing observation sits inside one crawl window, which is the same "
+        "reason price evolution is unanswerable today.",
+}
+_PROFILE_REAL = ("re_barri_profile", "Comparable-market search: written barri profiles and "
+                 "their 2048-dim embeddings")
 _GAP_UNLOCKS = {
     "curated:Portal closing prices":
         "Closing prices, 7+ years. Unlocks true price EVOLUTION and the asking-to-achieved "
@@ -1652,14 +1688,24 @@ def sources():
         key = r.source_key
         tbl, powers = _SOURCE_TABLE.get(key, (None, None))
         rows = table_rows(tbl) if tbl else None
-        gap = r.status != "ingested"
+        wrong = _LEDGER_WRONG.get(key)
+        gap = (r.status != "ingested") or bool(wrong)
         out.append(dict(
             key=key, name=r["name"], provider=r.provider, domain=r.domain, grain=r.grain,
-            carries=r.what_it_carries, licence=r.licence, status=r.status,
-            table=tbl, rows=rows, powers=powers,
+            carries=r.what_it_carries, licence=r.licence,
+            status=("not in the lake" if wrong else r.status),
+            table=tbl, rows=rows, powers=powers, mismatch=wrong,
             unlocks=_GAP_UNLOCKS.get(key) if gap else None,
             live=bool(rows), gap=gap))
-    order = {"ingested": 0, "available": 1, "gap_licensed": 2}
+    # the profile table earns its own row: it is genuinely used, just not by the source the
+    # ledger attached it to
+    out.append(dict(key="derived:barri_profile", name="Barri market profiles + embeddings",
+                    provider="derived, Qwen3-Embedding-8B", domain="similarity", grain="barri",
+                    carries="written market profile per barri and its 2048-dim vector",
+                    licence="open", status="ingested", table=_PROFILE_REAL[0],
+                    rows=table_rows(_PROFILE_REAL[0]), powers=_PROFILE_REAL[1],
+                    mismatch=None, unlocks=None, live=True, gap=False))
+    order = {"ingested": 0, "available": 1, "gap_licensed": 2, "not in the lake": 3}
     return sorted(out, key=lambda r: (order.get(r["status"], 9), -(r["rows"] or 0)))
 
 
