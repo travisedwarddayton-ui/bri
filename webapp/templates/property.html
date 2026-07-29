@@ -150,6 +150,7 @@
     <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
     {% endfor %}
   </svg>
+  {% if notes and notes.bench %}<div class="implic">{{notes.bench}}</div>{% endif %}
 </div>
 
 <div class="twocol">
@@ -165,6 +166,7 @@
       <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
+    {% if notes and notes.type %}<div class="implic">{{notes.type}}</div>{% endif %}
     <div class="note sm">This property is a <b>{{c.my_type}}</b>, highlighted. Types with at least 2 listings.</div>
     {% else %}<div class="note sm">Not enough stock at {{c.postcode}} to break out by type.</div>{% endif %}
   </div>
@@ -181,6 +183,7 @@
       <text class="barlabel" x="{{r.tx}}" y="{{r.cy}}" dominant-baseline="middle">{{r.val}}</text>
       {% endfor %}
     </svg>
+    {% if notes and notes.size %}<div class="implic">{{notes.size}}</div>{% endif %}
     <div class="note sm">Larger floor areas ask less per m², so the band holding this property is the fair comparison.</div>
     {% else %}<div class="note sm">Not enough stock at {{c.postcode}} to band by size.</div>{% endif %}
   </div>
@@ -202,8 +205,8 @@
     <line class="axisline" x1="52" x2="{{dist.W-18}}" y1="{{dist.plot_bot}}" y2="{{dist.plot_bot}}"/>
     {% for t in dist.xticks %}<text class="axis" x="{{t.x}}" y="{{dist.H-9}}" text-anchor="{{t.anchor}}">{{t.label}}</text>{% endfor %}
   </svg>
+  {% if notes and notes.dist %}<div class="implic{{ ' warn' if notes.outside_95 }}">{{notes.dist}}</div>{% endif %}
   <div class="note sm">
-    {% if c.pct_rank is not none %}Prices above {{c.pct_rank}}% of the {{c.n_here}} listings at this postcode.{% endif %}
     {% if c.moves.cuts %} The ask has been cut {{c.moves.cuts}} time{{'s' if c.moves.cuts != 1}} since {{c.moves.first_seen}}
       (€{{ '{:,}'.format(c.moves.first) }} → €{{ '{:,}'.format(c.moves.current) }}).
     {% else %} No price change observed since {{c.moves.first_seen}}; the crawl re-runs daily, so movement accrues from here.{% endif %}

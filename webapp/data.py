@@ -1403,6 +1403,91 @@ _DILIGENCE_ALWAYS = [
 ]
 
 
+def chart_notes(pk):
+    """One line per chart saying what it means FOR THIS PROPERTY.
+
+    The existing captions explain method — why the interval is drawn the way it is — and
+    they stay, because they are why the chart can be trusted. What was missing is the "so
+    what": four charts each answering a different question about this asset, in a sentence
+    carrying the number. Deliberately factual ("it asks X% above its band") rather than
+    verdict-flavoured ("this is overpriced"), because the single verdict lives at the top of
+    the page and repeating it four times is nagging, not analysis.
+
+    The distribution note carries the one genuine statistical addition: whether the ask sits
+    outside the range holding 95% of comparable stock. That is a prediction-interval question
+    about ONE observation, which is the question an investor is asking, and it is what a
+    group-means test like ANOVA cannot answer.
+    """
+    c = property_charts(pk)
+    p = property_detail(pk)
+    if not c or not p:
+        return None
+    own = float(p["ppm2"])
+    notes = {}
+
+    # 1 · against its market
+    bench = {k.split(" (")[0]: v for k, v in c["bench"]}
+    pc_med = next((v for k, v in c["bench"] if k.startswith(c["postcode"])), None)
+    city = next((v for k, v in c["bench"] if k.startswith("Barcelona")), None)
+    if pc_med and city:
+        notes["bench"] = (
+            f"At €{own:,.0f}/m² this asks {abs(own/pc_med-1)*100:.0f}% "
+            f"{'above' if own > pc_med else 'below'} its postcode and "
+            f"{abs(own/city-1)*100:.0f}% {'above' if own > city else 'below'} the city. "
+            + ("Nothing at this postcode supports the price."
+               if own > pc_med * 1.15 else
+               "It sits within reach of what this postcode already trades at."))
+
+    # 2 · by building type
+    if c["by_type"]:
+        ranked = sorted(c["by_type"], key=lambda r: -r[1])
+        mine = next((r for r in ranked if r[0] == c["my_type"]), None)
+        if mine:
+            pos = ranked.index(mine) + 1
+            notes["type"] = (
+                f"{c['my_type']} is the {_ordinal(pos)} of {len(ranked)} types priced here "
+                f"(median €{mine[1]:,}/m² across {mine[2]} listings). This ask is "
+                f"{abs(own/mine[1]-1)*100:.0f}% {'above' if own > mine[1] else 'below'} "
+                f"its own type.")
+
+    # 3 · by size band — the like-for-like comparison
+    band = next(((k, v, n) for k, v, n, m in c["by_size"] if m), None)
+    if band:
+        k, v, n = band
+        target = int(v * p["surface"])
+        notes["size"] = (
+            f"Its own band is {k} (median €{v:,}/m² across {n}), where this ask is "
+            f"{abs(own/v-1)*100:.0f}% {'above' if own > v else 'below'}. "
+            f"Matching the band means about €{target:,}. "
+            f"€/m² falls as floor area rises, so this is the honest comparison.")
+
+    # 4 · distribution — percentile AND whether it is outside the normal range
+    vals = c["dist"]["values"]
+    if len(vals) >= 20:
+        s = pd.Series(vals)
+        lo, hi = float(s.quantile(0.025)), float(s.quantile(0.975))
+        outside = own > hi or own < lo
+        notes["dist"] = (
+            f"It prices above {c['pct_rank']}% of the {c['n_here']} listings here. "
+            + (f"That is OUTSIDE the range holding 95% of comparable stock "
+               f"(€{lo:,.0f}–€{hi:,.0f}/m²), so it is not simply at the top of the market, "
+               f"it is away from it."
+               if outside else
+               f"That is inside the range holding 95% of comparable stock "
+               f"(€{lo:,.0f}–€{hi:,.0f}/m²) — but a postcode mixes every type and size, so that "
+               f"range is wide by construction. The tighter test is the peer set above."))
+        notes["outside_95"] = outside
+    return notes
+
+
+_ORD = {1: "dearest", 2: "second dearest", 3: "third dearest", 4: "fourth dearest",
+        5: "fifth dearest", 6: "sixth dearest"}
+
+
+def _ordinal(n):
+    return _ORD.get(n, f"{n}th dearest")
+
+
 def price_explanation(pk):
     """Step 3. Two hypotheses explain a price away from peers, and they lead opposite ways.
 

@@ -176,6 +176,54 @@ def test_no_fabricated_price_history():
     check("observation window under 14 days", hours < 24 * 14, True)
 
 
+
+
+# ---------------------------------------------------------------- implication lines
+def test_chart_notes_arithmetic():
+    """The sentences under each chart must agree with the numbers in the chart."""
+    print("\nProperty · implication lines")
+    n = data.chart_notes(PK)
+    c = data.property_charts(PK)
+    p = data.property_detail(PK)
+    check("a line exists for each of the four charts",
+          all(k in n for k in ("bench", "type", "size", "dist")), True)
+    # the size line must quote the band this property is actually in
+    band = next((k for k, _v, _cnt, mine in c["by_size"] if mine), None)
+    check("size line names the property's own band", band in n["size"], True)
+    # and the target price it quotes must equal band median x m2
+    bv = next((v for _k, v, _cnt, mine in c["by_size"] if mine), None)
+    check("size line target = band median × m²", f"{int(bv*p['surface']):,}" in n["size"], True)
+    # the distribution line must quote the true percentile
+    check("dist line quotes the real percentile", f"{c['pct_rank']}%" in n["dist"], True)
+
+
+def test_prediction_interval():
+    """outside_95 must agree with a fresh 2.5/97.5 computation on the same values."""
+    print("\nProperty · 95% prediction interval")
+    n = data.chart_notes(PK)
+    c = data.property_charts(PK)
+    p = data.property_detail(PK)
+    s = pd.Series(c["dist"]["values"])
+    lo, hi = float(s.quantile(0.025)), float(s.quantile(0.975))
+    check("outside_95 matches a fresh quantile computation",
+          n["outside_95"], bool(p["ppm2"] > hi or p["ppm2"] < lo))
+
+
+def test_explanation_evidence_is_real():
+    """Every claim in the mispricing column must be checkable against the record."""
+    print("\nProperty · price-explanation evidence")
+    e = data.price_explanation(PK)
+    comp = data.competition_set(PK)
+    p = data.property_detail(PK)
+    joined = " ".join(e["for_h1"] + e["for_h2"])
+    if comp["dom"] and comp["rival_dom"]:
+        if comp["dom"] / comp["rival_dom"] >= 2:
+            check("cites the real day counts",
+                  f"{comp['dom']} days" in joined and f"{comp['rival_dom']}" in joined, True)
+    if p["n_sources"] == 1:
+        check("single-portal claim only when n_sources is 1", "single portal" in joined, True)
+    check("lean is one of three", e["lean"] in ("mispriced", "quality", "unclear"), True)
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

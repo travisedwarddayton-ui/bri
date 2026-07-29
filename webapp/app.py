@@ -434,7 +434,7 @@ def property_detail(pid):
     return render_template("property.html", p=p, c=c, active="sourcing", bench=bench,
                            types=types, sizes=sizes, dist=dist, seq=SEQ, s1=S1, s2=S2,
                            good=GOOD, bad=BAD, comp=data.competition_set(pid),
-                           dec=data.investment_decision(pid),
+                           dec=data.investment_decision(pid), notes=data.chart_notes(pid),
                            expl=data.price_explanation(pid))
 
 @app.route("/alerts")
