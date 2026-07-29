@@ -473,6 +473,48 @@ def test_reserve_arithmetic_and_anchor_rule():
               for r in data.map_properties(barri=11, transaction="sale")[:20]
               if r.get("reserve") and r.get("price")), True)
 
+
+# ---------------------------------------------------------------- agent agrees with page
+def test_agent_context_carries_the_page_conclusion():
+    """The analyst must be TOLD the reserve, not left to derive one.
+
+    Before this, listing_context held the comparables and none of the conclusion, so asked
+    "what should I bid" the model computed its own figure from the working and quoted a
+    number that differed from the reserve printed inches above it on the same screen. One
+    property, one reserve, whether it is read or spoken.
+    """
+    print("\nAgent · context carries the page conclusion")
+    d = data.investment_decision(PK)
+    ctx = data.listing_context(PK)
+    check("context exists", bool(ctx), True)
+    check("quotes the reserve verbatim", f"{d['reserve']:,}" in ctx, True)
+    check("states the verdict", d["decision"].upper() in ctx, True)
+    check("gives the anchor so the arithmetic can be repeated",
+          f"{d['anchor_ppm2']:,}" in ctx and d["anchor_basis"] in ctx, True)
+    check("quotes the ask", f"{d['ask']:,}" in ctx, True)
+    check("tells the model not to derive its own",
+          "do not derive your own" in ctx.lower(), True)
+
+
+def test_agent_context_reserve_matches_every_surface():
+    """Whatever the analyst is told must equal what the grid and map would show."""
+    print("\nAgent · spoken reserve equals the printed one")
+    scores = data.investment_scores()
+    checked = 0
+    for pk in list(scores)[:150]:
+        inv = scores[pk]
+        if not inv.get("reserve"):
+            continue
+        ctx = data.listing_context(pk)
+        if not ctx:
+            continue
+        check(f"context quotes the shared reserve ({pk[:8]})",
+              f"{inv['reserve']:,}" in ctx, True)
+        checked += 1
+        if checked == 3:
+            break
+    check("verified on at least three properties", checked >= 3, True)
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

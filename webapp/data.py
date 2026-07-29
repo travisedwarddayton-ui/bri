@@ -1810,6 +1810,23 @@ def listing_context(pk):
                  f"sell ({t['city_tenanted']['dom']}d vs {t['city_vacant']['dom']}d). VACANT stock "
                  f"is dearer and faster. This property is "
                  f"{'TENANTED' if c['tenanted'] else 'VACANT'}.")
+    # THE PAGE'S OWN CONCLUSION, first and marked authoritative. Without this the analyst
+    # derived its own bid from the comparables and quoted a number that differed from the
+    # reserve printed two inches above it on the same screen. One property, one reserve,
+    # whether it is read or spoken.
+    dec = investment_decision(pk)
+    if dec:
+        L.append(
+            f"\nTHE DECISION THIS PAGE ALREADY SHOWS — quote these figures, do not derive your "
+            f"own: verdict {dec['decision'].upper()} because {dec['why']}. Reserve EUR "
+            f"{dec['reserve']:,}, which is {dec['m2']} m2 x EUR {dec['anchor_ppm2']:,}/m2 taken "
+            f"from the {dec['anchor_basis']}. Against an ask of EUR {dec['ask']:,} that is a "
+            f"{dec['gap_pct']:+.1f}% move, EUR {abs(dec['gap']):,} "
+            f"{'below the ask' if dec['gap'] < 0 else 'of headroom'}. If asked what to bid, the "
+            f"answer is the reserve; if asked whether to buy, the answer is the verdict. Never "
+            f"compute a different figure from the comparables below — they are the WORKING, and "
+            f"the reserve is the CONCLUSION.")
+
     # who this listing actually loses to, and how fast its barri clears
     comp = competition_set(pk)
     if comp:
