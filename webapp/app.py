@@ -414,6 +414,9 @@ def valuation():
     subj = request.args.get("m2")
     v = data.acm_valuation(pc, int(subj) if subj else None)
     ch = data.acm_charts(pc)
+    # a bare postcode is unreadable to anyone who does not already know Barcelona
+    # by postcode, which is exactly the reader this page is for
+    here = data.postcode_barris([pc]).get(str(pc), {})
     # one chart per clause of the brief: per m², per building type, per street,
     # with-tenants, and the evolution of demand over time
     dist = histchart(ch["dist"]["values"], ch["dist"]["p25"], ch["dist"]["p75"], ch["dist"]["median"])
@@ -427,7 +430,7 @@ def valuation():
     ten_dom = comparebars([("With tenants", ten["dom"], ten["n"]),
                            ("Vacant", vac["dom"], vac["n"])], unit="", suffix=" days") \
         if ten and vac and ten["dom"] and vac["dom"] else None
-    return render_template("valuation.html", active="valuation", v=v, ch=ch,
+    return render_template("valuation.html", here=here, active="valuation", v=v, ch=ch,
                            postcodes=data.acm_postcodes(), dist=dist, types=types,
                            streets=streets, evo=evo, ten_ppm2=ten_ppm2, ten_dom=ten_dom,
                            seq=SEQ, s1=S1, s2=S2, good=GOOD, bad=BAD)

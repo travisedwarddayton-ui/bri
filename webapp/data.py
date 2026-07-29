@@ -738,12 +738,76 @@ def chat_context(user_msg=""):
             pass
     return "\n".join(lines)
 
+_ARTICLES_CA = ("el ", "la ", "els ", "les ", "l'", "es ")
+
+
+def _barri_short(name, limit=24):
+    """Chip-sized barri name. The full name always travels alongside in a title.
+
+    Catalan barri names lead with an article and several run past forty
+    characters ("Diagonal Mar i el Front Maritim del Poblenou"), which on a phone
+    pushes the postcode off the chip. The article carries no information once the
+    name is a label, so it goes first, then a word-boundary trim.
+    """
+    s = str(name or "").strip()
+    low = s.lower()
+    for a in _ARTICLES_CA:
+        if low.startswith(a):
+            s = s[len(a):]
+            break
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(" ", 1)[0]
+    return (cut or s[:limit]).rstrip(" ,") + "…"
+
+
+def postcode_barris(postcodes, floor=0.05):
+    """{postcode: {barri, share, n_barris}} using the dominant barri as the label.
+
+    A postcode is NOT a barri: 145 of 291 span more than one, which is why
+    re_postcode_barri carries weights at all. Labelling with the dominant barri is
+    a naming convenience, never an allocation, so `n_barris` travels with it and
+    the UI says so when the postcode genuinely straddles. Values are still
+    allocated proportionally everywhere they are computed.
+    """
+    want = {str(p) for p in postcodes}
+    xw = _t("re_postcode_barri", ("postcode", "codi_barri", "nom_barri", "share_of_postcode"))
+    xw = xw[xw.postcode.astype(str).isin(want) & (xw.share_of_postcode >= floor)]
+    out = {}
+    for pc, g in xw.groupby(xw.postcode.astype(str)):
+        g = g.sort_values("share_of_postcode", ascending=False)
+        top = g.iloc[0]
+        out[pc] = dict(barri=str(top.nom_barri), share=float(top.share_of_postcode),
+                       n_barris=int(len(g)))
+    return out
+
+
 def acm_postcodes(n=8):
     lf = _t("listings_fact", ("postcode", "transaction_type", "price_per_m2"))
     s = lf[(lf.transaction_type == "sale") & (lf.price_per_m2 > 1000) & (lf.price_per_m2 < 20000) &
            (lf.postcode.fillna("").str.match(r"^08\d{3}$"))]
     g = s.groupby("postcode").size().sort_values(ascending=False).head(n)
-    return [dict(postcode=p, n=int(v)) for p, v in g.items()]
+    codes = [str(p) for p in g.index]
+    lab = postcode_barris(codes)
+
+    out = []
+    for p, v in g.items():
+        p = str(p)
+        b = lab.get(p) or {}
+        name = b.get("barri") or ""
+        others = max(int(b.get("n_barris", 1)) - 1, 0)
+        out.append(dict(
+            postcode=p, n=int(v),
+            barri=name,
+            barri_short=_barri_short(name) if name else "",
+            others=others,
+            # spelt out for the tooltip, because "+2" on its own invites the reader
+            # to assume the chip is the whole story
+            title=(f"{name} · postcode {p} · {int(v):,} listings"
+                   + (f" · postcode also covers {others} other "
+                      f"barri{'s' if others > 1 else ''}" if others else "")
+                   if name else f"postcode {p} · {int(v):,} listings")))
+    return out
 
 # The ACM page answers the brief literally. Alejandro's ask, in his words via Arnaud's
 # voice memo (2026-07-28) and confirmed in the Bartholdi Real Estate Case thread:

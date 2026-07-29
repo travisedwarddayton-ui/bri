@@ -3,13 +3,15 @@
 {% block main %}
 <div class="pagehead">
   <div><h1>ACM valuation</h1>
-    <div class="count">Comparative market analysis · postcode <b>{{v.postcode}}</b> · subject {{v.subject_m2}} m²
+    <div class="count">Comparative market analysis · {% if here.barri %}<b>{{here.barri}}</b>,
+      postcode {{v.postcode}}{% else %}postcode <b>{{v.postcode}}</b>{% endif %} · subject {{v.subject_m2}} m²
       · {{ '{:,}'.format(v.n_comps) }} comparables</div></div>
 </div>
 
 <div class="chips" style="margin-bottom:10px">
   {% for pc in postcodes %}
-  <a class="chip {{ 'on' if pc.postcode==v.postcode }}" href="/valuation?pc={{pc.postcode}}">{{pc.postcode}} ({{pc.n}})</a>
+  <a class="chip pcchip {{ 'on' if pc.postcode==v.postcode }}" href="/valuation?pc={{pc.postcode}}"
+     title="{{pc.title}}">{% if pc.barri_short %}<b>{{pc.barri_short}}</b>{% endif %}<span class="pc">{{pc.postcode}}</span><span class="ct">{{pc.n}}</span>{% if pc.others %}<span class="plus" title="this postcode also covers {{pc.others}} other barri{{'s' if pc.others > 1}}">+{{pc.others}}</span>{% endif %}</a>
   {% endfor %}
 </div>
 {% if v.span %}<div class="count" style="margin-bottom:18px">Bridges to
