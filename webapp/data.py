@@ -951,6 +951,62 @@ _BANDS = {
 _SCORE_Q = (0.75, 0.25)
 
 
+# THE TILE VERDICT. Four separately-coloured numbers make the reader integrate them, and
+# they routinely disagree: the best-scoring stock in this market is deeply below peers AND
+# far past its barri's normal days. A green light on that alone would be dangerous, so the
+# verdict is rule-based, states which rule fired, and carries a WORD as well as a colour.
+#
+#   INVESTIGATE  a real value edge with a workable exit and nothing odd about its age
+#   CHECK WHY    the discount is real but something is unexplained: stale or illiquid.
+#                Cheap-and-refused is the most common shape of a trap in this data.
+#   PASS         no value edge: at or above comparable stock, or barely under it and slow
+#
+# Thresholds, and why each is where it is:
+#   10% below peers  under that the gap sits inside the noise of a median over >=8 peers
+#   8 months exit    the city runs 5.9, so 8+ is materially worse than balanced
+#   3x barri days    2x is ordinary (26% of stock); 3x is the tail where "the market has
+#                    already refused this at this price" becomes the likeliest reading
+VERDICTS = {
+    "good": ("Investigate", "below comparable stock, workable exit, nothing odd about its age"),
+    "mid":  ("Check why", "the discount is real but it is stale or the exit is slow"),
+    "bad":  ("Pass", "no value edge against comparable stock"),
+}
+
+
+def verdict(inv):
+    """('good'|'mid'|'bad', label, reason) for one scored listing."""
+    if not inv:
+        return None
+    disc = inv.get("disc_pct")
+    months = inv.get("months")
+    dom_x = inv.get("dom_x")
+    if disc is None:
+        return None
+    stale = dom_x is not None and dom_x >= 3
+    illiquid = months is not None and months >= 8
+
+    if disc < 0:
+        return ("bad", *VERDICTS["bad"][:1], "asks above comparable stock")
+    if disc < 10:
+        if illiquid:
+            return ("bad", VERDICTS["bad"][0], "barely under peers and a slow exit")
+        return ("mid", VERDICTS["mid"][0], "priced close to comparable stock")
+    # a real discount from here on: the question is whether anything explains it
+    if stale and illiquid:
+        return ("mid", VERDICTS["mid"][0],
+                f"{disc:.0f}% under peers but {dom_x:.0f}x the barri's normal days and a "
+                f"{months:.0f}-month exit")
+    if stale:
+        return ("mid", VERDICTS["mid"][0],
+                f"{disc:.0f}% under peers but {dom_x:.0f}x the barri's normal days on market")
+    if illiquid:
+        return ("mid", VERDICTS["mid"][0],
+                f"{disc:.0f}% under peers but the barri needs {months:.0f} months to clear")
+    exit_txt = f"{months:.0f}-month exit, " if months is not None else ""
+    return ("good", VERDICTS["good"][0],
+            f"{disc:.0f}% under peers, {exit_txt}normal time on market")
+
+
 def _band(metric, value, lower_is_better=False):
     if value is None or pd.isna(value):
         return None
@@ -1039,6 +1095,9 @@ def investment_scores():
             b_dom=_band("dom_x", dom_x, lower_is_better=True),
             parts=dict(discount=round(float(sd), 3), pressure=round(float(sp), 3),
                        liquidity=round(float(sl), 3), competition=round(float(sc), 3)))
+    for k, v in out.items():                       # verdict needs the assembled record
+        vd = verdict(v)
+        v["v_band"], v["v_label"], v["v_why"] = vd if vd else (None, None, None)
     return out
 
 

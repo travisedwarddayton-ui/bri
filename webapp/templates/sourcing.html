@@ -43,9 +43,15 @@
       <span class="sources">{{p.n_sources}} source{{'s' if p.n_sources>1}}</span>
     </div>
     <div class="body">
+      {% if p.inv and p.inv.v_band %}
+      <div class="verdict b-{{p.inv.v_band}}" title="{{p.inv.v_why}}">
+        <span class="vdot"></span><b>{{p.inv.v_label}}</b>
+        <span class="vwhy">{{p.inv.v_why}}</span>
+        <span class="vscore" title="Composite score, ranked against this market">{{ '%.0f'|format(p.inv.score) }}</span>
+      </div>
+      {% endif %}
       <div class="price">
         {{ money(p.price, 'EUR') }}{% if p.operation=='rent' %}<span class="u">/mo</span>{% endif %}
-        {% if p.inv %}<span class="ivscore b-{{p.inv.b_score}}" title="Composite of discount to peers, seller pressure, exit liquidity and forming competition">{{ '%.0f'|format(p.inv.score) }}</span>{% endif %}
       </div>
       <div class="addr">{{p.address}}{% if p.city and p.city != p.address %}, {{p.city}}{% endif %}</div>
       <div class="facts">
@@ -76,12 +82,13 @@
 </div>
 {% if sort == 'opportunity' %}
 <div class="ivkey">
-  <span class="ivkt">Reading the tiles</span>
-  <span class="ivk"><i class="b-good"></i><b>Cheaper than its peers is good.</b> ≥10% <b>below</b> peers · exit under 4mo · at or under the barri's normal days · score in the top quarter</span>
-  <span class="ivk"><i class="b-mid"></i>within 5% of peers · 4–8mo exit · 1–2× normal days · middle half of scores</span>
-  <span class="ivk"><i class="b-bad"></i><b>above</b> peers (you would be paying a premium) · exit over 8mo · past 2× normal days · bottom quarter</span>
-  <span class="ivk" style="margin-top:2px">Peers are the same barri, same building type and same size band, minimum eight of them, so
-    "below peers" means cheaper than genuinely comparable stock rather than cheaper than the city.</span>
+  <span class="ivkt">The verdict on each tile</span>
+  <span class="ivk"><i class="b-good"></i><b>Investigate</b> — at least 10% below comparable stock, an exit under 8 months, and nothing odd about how long it has been listed</span>
+  <span class="ivk"><i class="b-mid"></i><b>Check why</b> — the discount is real but it is stale or the barri is illiquid. Cheap-and-already-refused is the commonest shape of a trap here</span>
+  <span class="ivk"><i class="b-bad"></i><b>Pass</b> — no value edge: at or above comparable stock, or barely under it with a slow exit</span>
+  <span class="ivk" style="margin-top:4px">Peers are the same barri, same building type and same size band, minimum eight of them, so
+    "below peers" means cheaper than genuinely comparable stock, not cheaper than the city. The pills under each
+    verdict carry the evidence: discount, days against the barri's own median, and months to exit.</span>
 </div>
 <div class="note" style="margin-top:14px"><b>Days on market is banded as distance from normal, not as good or bad.</b>
   Stock sitting at three times its barri's median is leverage for a buyer and a warning that the
